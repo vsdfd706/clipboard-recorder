@@ -1,0 +1,68 @@
+name: Release Windows package
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+    paths:
+      - .github/workflows/release.yml
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Read package version
+        id: version
+        shell: powershell
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check and test
+        run: |
+          npm run check
+          npm test
+
+      - name: Build Windows installer
+        run: npm run build
+
+      - name: Create checksum
+        shell: powershell
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $installer = "dist\剪贴簿 Setup $version.exe"
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash
+          "$hash  剪贴簿 Setup $version.exe" |
+            Out-File -FilePath "dist\SHA256SUMS.txt" -Encoding utf8
+
+      - name: Publish GitHub pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: 剪贴簿 v${{ steps.version.outputs.version }}
+          body_path: docs/releases/v1.2.0.md
+          prerelease: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/剪贴簿 Setup ${{ steps.version.outputs.version }}.exe
+            dist/剪贴簿 Setup ${{ steps.version.outputs.version }}.exe.blockmap
+            dist/SHA256SUMS.txt
