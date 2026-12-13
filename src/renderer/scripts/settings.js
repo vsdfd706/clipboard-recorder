@@ -1,5 +1,3 @@
-// src/renderer/scripts/settings.js
-
 const SETTING_IDS = {
   launchOnStartup: 'setting-launch-startup',
   minimizeToTray: 'setting-minimize-tray',
@@ -8,65 +6,67 @@ const SETTING_IDS = {
   maxRecords: 'setting-max-records',
 };
 
+let initialized = false;
+let loadToken = 0;
+
 export function initSettings() {
-  // Theme toggle
-  const btnLight = document.getElementById('theme-light');
-  const btnDark = document.getElementById('theme-dark');
+  if (initialized) return;
+  initialized = true;
 
-  function setThemeUI(theme) {
-    const isLight = theme === 'light';
-    btnLight.classList.toggle('active', isLight);
-    btnDark.classList.toggle('active', !isLight);
-    document.documentElement.setAttribute('data-theme', isLight ? '' : 'dark');
-  }
-
-  btnLight.addEventListener('click', async () => {
-    setThemeUI('light');
-    await window.clipboardAPI.setSetting('theme', 'light');
+  document.getElementById('theme-light').addEventListener('click', () => {
+    void setTheme('light');
   });
-
-  btnDark.addEventListener('click', async () => {
-    setThemeUI('dark');
-    await window.clipboardAPI.setSetting('theme', 'dark');
+  document.getElementById('theme-dark').addEventListener('click', () => {
+    void setTheme('dark');
   });
-
-  // Bind change handlers for each setting
-  const bind = (key, id) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-
-    const eventType = el.type === 'checkbox' ? 'change' : 'change';
-    el.addEventListener(eventType, async () => {
-      const value = el.type === 'checkbox' ? el.checked : parseInt(el.value, 10) || 0;
-      await window.clipboardAPI.setSetting(key, value);
-
-      // Immediate effect for monitoring toggle
-      if (key === 'monitoringEnabled') {
-        const isRunning = await window.clipboardAPI.getMonitorStatus();
-        if (isRunning !== value) {
-          await window.clipboardAPI.toggleMonitor();
-        }
-      }
-    });
-  };
 
   for (const [key, id] of Object.entries(SETTING_IDS)) {
-    bind(key, id);
+    const element = document.getElementById(id);
+    element.addEventListener('change', async () => {
+      const value = element.type === 'checkbox'
+        ? element.checked
+        : Math.max(0, Math.min(1_000_000, parseInt(element.value, 10) || 0));
+
+      const result = await window.clipboardAPI.setSetting(key, value);
+      if (!result.ok) {
+        alert(result.error || '设置保存失败');
+        await loadSettings();
+      }
+    });
   }
 }
 
+async function setTheme(theme) {
+  applyTheme(theme);
+  const result = await window.clipboardAPI.setSetting('theme', theme);
+  if (!result.ok) {
+    alert(result.error || '主题保存失败');
+    await loadSettings();
+  }
+}
+
+function applyTheme(theme) {
+  const isDark = theme === 'dark';
+  document.documentElement.setAttribute('data-theme', isDark ? 'dark' : '');
+  document.getElementById('theme-light').classList.toggle('active', !isDark);
+  document.getElementById('theme-dark').classList.toggle('active', isDark);
+}
+
 export async function loadSettings() {
+  const token = ++loadToken;
   const settings = await window.clipboardAPI.getSettings();
+  if (token !== loadToken) return;
 
-  document.getElementById('setting-launch-startup').checked = settings.launchOnStartup || false;
-  document.getElementById('setting-minimize-tray').checked = settings.minimizeToTray !== false;
-  document.getElementById('setting-monitor-enabled').checked = settings.monitoringEnabled !== false;
-  document.getElementById('setting-notify').checked = settings.notifyNewRecord || false;
-  document.getElementById('setting-max-records').value = settings.maxRecords || 0;
+  document.getElementById('setting-launch-startup').checked =
+    Boolean(settings.launchOnStartup);
+  document.getElementById('setting-minimize-tray').checked =
+    settings.minimizeToTray !== false;
+  document.getElementById('setting-monitor-enabled').checked =
+    settings.monitoringEnabled !== false;
+  document.getElementById('setting-notify').checked =
+    Boolean(settings.notifyNewRecord);
+  document.getElementById('setting-max-records').value =
+    String(settings.maxRecords || 0);
 
-  // Apply theme
-  const theme = settings.theme || 'light';
-  document.documentElement.setAttribute('data-theme', theme === 'dark' ? 'dark' : '');
-  document.getElementById('theme-light').classList.toggle('active', theme === 'light');
-  document.getElementById('theme-dark').classList.toggle('active', theme === 'dark');
+  applyTheme(settings.theme === 'dark' ? 'dark' : 'light');
 }

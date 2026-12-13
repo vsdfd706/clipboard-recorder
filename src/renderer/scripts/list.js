@@ -1,148 +1,148 @@
-// src/renderer/scripts/list.js
-import { state } from './app.js';
-import { showDetail } from './detail.js';
+import { refreshStats, state } from './app.js';
+import { flushPendingSave, resetDetail, showDetail } from './detail.js';
 import { getFilters } from './search.js';
 
-let selectedIds = new Set();
+const PAGE_SIZE = 200;
+const selectedIds = new Set();
+let currentPage = 0;
+let hasNextPage = false;
+let renderToken = 0;
+let initialized = false;
 
 export function initList() {
+  if (initialized) return;
+  initialized = true;
+
   const listEl = document.getElementById('record-list');
-  listEl.addEventListener('click', (e) => {
-    const item = e.target.closest('.record-item');
+  listEl.addEventListener('click', (event) => {
+    const item = event.target.closest('.record-item');
     if (!item) return;
 
     const id = item.dataset.id;
-
-    if (e.ctrlKey || e.metaKey) {
-      // Multi-select toggle
-      if (selectedIds.has(id)) {
-        selectedIds.delete(id);
-      } else {
-        selectedIds.add(id);
-      }
+    if (event.ctrlKey || event.metaKey) {
+      if (selectedIds.has(id)) selectedIds.delete(id);
+      else selectedIds.add(id);
     } else {
-      // Single select
       selectedIds.clear();
       selectedIds.add(id);
     }
 
     updateSelection();
     if (selectedIds.size === 1) {
-      showDetail(id);
       state.selectedRecordId = id;
+      void showDetail(id);
+    } else {
+      state.selectedRecordId = null;
+      resetDetail();
     }
   });
 
-  // Right-click context menu
-  listEl.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    const item = e.target.closest('.record-item');
+  listEl.addEventListener('contextmenu', (event) => {
+    const item = event.target.closest('.record-item');
     if (!item) return;
+    event.preventDefault();
 
     const id = item.dataset.id;
     if (!selectedIds.has(id)) {
       selectedIds.clear();
       selectedIds.add(id);
       updateSelection();
+      state.selectedRecordId = id;
+      void showDetail(id);
     }
+    showContextMenu(event.clientX, event.clientY);
+  });
 
-    showContextMenu(e.clientX, e.clientY);
+  document.getElementById('page-prev').addEventListener('click', () => {
+    if (currentPage === 0) return;
+    currentPage -= 1;
+    clearSelection();
+    void refreshList();
+  });
+
+  document.getElementById('page-next').addEventListener('click', () => {
+    if (!hasNextPage) return;
+    currentPage += 1;
+    clearSelection();
+    void refreshList();
   });
 }
 
 function showContextMenu(x, y) {
-  // Remove existing
-  const existing = document.querySelector('.context-menu');
-  if (existing) existing.remove();
+  document.querySelector('.context-menu')?.remove();
 
   const menu = document.createElement('div');
   menu.className = 'context-menu';
-  menu.style.cssText = `position:fixed;left:${x}px;top:${y}px;z-index:1000;`;
   menu.innerHTML = `
-    <div class="context-menu-item" data-action="copy">📋 复制内容</div>
-    <div class="context-menu-item" data-action="delete">🗑 删除</div>
+    <button class="context-menu-item" data-action="copy" type="button">📋 复制内容</button>
+    <button class="context-menu-item danger" data-action="delete" type="button">🗑 删除</button>
   `;
 
-  // Add styles dynamically if not present
-  if (!document.getElementById('ctx-menu-style')) {
-    const style = document.createElement('style');
-    style.id = 'ctx-menu-style';
-    style.textContent = `
-      .context-menu {
-        background: var(--bg-secondary);
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 4px;
-        min-width: 160px;
-      }
-      .context-menu-item {
-        padding: 8px 12px;
-        cursor: pointer;
-        border-radius: 4px;
-        font-size: 12px;
-      }
-      .context-menu-item:hover { background: var(--bg-hover); }
-    `;
-    document.head.appendChild(style);
-  }
-
-  menu.addEventListener('click', async (e) => {
-    const action = e.target.dataset.action;
-    menu.remove();
+  menu.addEventListener('click', async (event) => {
+    const action = event.target.closest('[data-action]')?.dataset.action;
+    if (!action) return;
+    closeContextMenu();
 
     if (action === 'copy') {
-      for (const id of selectedIds) {
-        await window.clipboardAPI.copyToClipboard(id);
-        break; // Copy only the first for now
-      }
-    } else if (action === 'delete') {
-      for (const id of selectedIds) {
-        await window.clipboardAPI.deleteRecord(id);
-      }
-      selectedIds.clear();
-      refreshList();
-      const { refreshStats } = await import('./app.js');
-      refreshStats();
-      // Clear detail panel
-      document.getElementById('detail-content').style.display = 'none';
-      document.getElementById('detail-placeholder').style.display = 'flex';
+      const id = selectedIds.values().next().value;
+      if (!id) return;
+      await flushPendingSave();
+      const result = await window.clipboardAPI.copyToClipboard(id);
+      if (!result.ok) alert(result.error || '复制失败');
+    }
+
+    if (action === 'delete') {
+      await deleteSelectedRecords();
     }
   });
 
   document.body.appendChild(menu);
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - rect.width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - rect.height - 8))}px`;
 
-  // Click elsewhere to close
-  const closeHandler = () => {
-    menu.remove();
-    document.removeEventListener('click', closeHandler);
-  };
-  setTimeout(() => document.addEventListener('click', closeHandler, { once: true }), 0);
-  // Also close on Escape key
-  const escapeHandler = (ev) => {
-    if (ev.key === 'Escape') {
-      menu.remove();
-      document.removeEventListener('keydown', escapeHandler);
-    }
-  };
-  document.addEventListener('keydown', escapeHandler);
+  queueMicrotask(() => {
+    document.addEventListener('click', onOutsideClick, { once: true });
+    document.addEventListener('keydown', onEscape);
+  });
+}
+
+function onOutsideClick(event) {
+  if (!event.target.closest('.context-menu')) closeContextMenu();
+}
+
+function onEscape(event) {
+  if (event.key === 'Escape') closeContextMenu();
+}
+
+function closeContextMenu() {
+  document.querySelector('.context-menu')?.remove();
+  document.removeEventListener('click', onOutsideClick);
+  document.removeEventListener('keydown', onEscape);
 }
 
 function updateSelection() {
-  document.querySelectorAll('.record-item').forEach(el => {
-    el.classList.toggle('active', selectedIds.has(el.dataset.id));
+  document.querySelectorAll('.record-item').forEach((element) => {
+    const selected = selectedIds.has(element.dataset.id);
+    element.classList.toggle('active', selected);
+    element.setAttribute('aria-selected', String(selected));
   });
+}
+
+function clearSelection() {
+  selectedIds.clear();
+  state.selectedRecordId = null;
+  updateSelection();
+  resetDetail();
 }
 
 function getPreview(record) {
   if (record.type === 'text') {
-    return (record.content || '').replace(/\n/g, ' ').substring(0, 80);
+    const singleLine = (record.content || '').replace(/\s+/g, ' ').trim();
+    return singleLine || '[空白文本]';
   }
-  if (record.type === 'image') {
-    return `[图片] ${record.file_name || ''}`;
-  }
-  if (record.type === 'file') {
-    return `[文件] ${record.file_name || ''}`;
-  }
+  if (record.type === 'image') return `[图片] ${record.file_name || ''}`;
+  if (record.type === 'file') return `[文件] ${record.file_name || ''}`;
   return '';
 }
 
@@ -154,52 +154,126 @@ function getTypeIcon(type) {
 }
 
 function formatTime(isoString) {
-  const d = new Date(isoString);
+  const date = new Date(isoString);
   const now = new Date();
-  const isToday = d.toDateString() === now.toDateString();
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  if (isToday) return time;
-  return `${d.getMonth() + 1}/${d.getDate()} ${time}`;
+  const isToday = date.toDateString() === now.toDateString();
+  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return isToday ? time : `${date.getMonth() + 1}/${date.getDate()} ${time}`;
+}
+
+function createRecordElement(record) {
+  const item = document.createElement('div');
+  item.className = `record-item${selectedIds.has(record.id) ? ' active' : ''}`;
+  item.dataset.id = record.id;
+  item.setAttribute('role', 'option');
+  item.setAttribute('aria-selected', String(selectedIds.has(record.id)));
+  item.tabIndex = 0;
+
+  const preview = document.createElement('div');
+  preview.className = 'item-preview';
+  preview.textContent = getPreview(record).substring(0, 160);
+
+  const meta = document.createElement('div');
+  meta.className = 'item-meta';
+
+  const icon = document.createElement('span');
+  icon.className = 'type-icon';
+  icon.textContent = getTypeIcon(record.type);
+
+  const time = document.createElement('span');
+  time.textContent = formatTime(record.created_at);
+
+  meta.append(icon, time);
+  if (record.note) {
+    const note = document.createElement('span');
+    note.textContent = '📌';
+    note.title = '包含备注';
+    meta.append(note);
+  }
+
+  item.append(preview, meta);
+  return item;
 }
 
 async function renderList() {
-  const filters = getFilters();
-  const records = await window.clipboardAPI.getRecords(filters);
+  const token = ++renderToken;
   const listEl = document.getElementById('record-list');
+  listEl.setAttribute('aria-busy', 'true');
 
-  listEl.innerHTML = records.map(r => `
-    <div class="record-item ${selectedIds.has(r.id) ? 'active' : ''}" data-id="${r.id}">
-      <div class="item-preview">${escapeHtml(getPreview(r))}</div>
-      <div class="item-meta">
-        <span class="type-icon">${getTypeIcon(r.type)}</span>
-        <span>${formatTime(r.created_at)}</span>
-        ${r.note ? `<span>📌</span>` : ''}
-      </div>
-    </div>
-  `).join('');
+  try {
+    const records = await window.clipboardAPI.getRecords({
+      ...getFilters(),
+      limit: PAGE_SIZE + 1,
+      offset: currentPage * PAGE_SIZE,
+    });
+    if (token !== renderToken) return;
 
-  if (records.length === 0) {
-    listEl.innerHTML = `
-      <div style="padding:24px;text-align:center;color:var(--text-muted)">
-        <p>暂无记录</p>
-      </div>
-    `;
+    hasNextPage = records.length > PAGE_SIZE;
+    const visibleRecords = records.slice(0, PAGE_SIZE);
+    const visibleIds = new Set(visibleRecords.map((record) => record.id));
+    for (const id of selectedIds) {
+      if (!visibleIds.has(id)) selectedIds.delete(id);
+    }
+
+    listEl.replaceChildren();
+    if (visibleRecords.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'list-empty';
+      empty.textContent = currentPage === 0 ? '暂无记录' : '这一页没有记录';
+      listEl.append(empty);
+    } else {
+      const fragment = document.createDocumentFragment();
+      visibleRecords.forEach((record) => fragment.append(createRecordElement(record)));
+      listEl.append(fragment);
+    }
+
+    updatePagination();
+  } finally {
+    if (token === renderToken) listEl.setAttribute('aria-busy', 'false');
   }
-
-  // Persist selection visibility
-  updateSelection();
 }
 
-function escapeHtml(str) {
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
+function updatePagination() {
+  document.getElementById('page-prev').disabled = currentPage === 0;
+  document.getElementById('page-next').disabled = !hasNextPage;
+  document.getElementById('page-label').textContent = `第 ${currentPage + 1} 页`;
+  document.getElementById('pagination').hidden = currentPage === 0 && !hasNextPage;
 }
 
-export function refreshList() {
-  renderList();
+export async function refreshList({ resetPage = false, keepPage = false } = {}) {
+  if (resetPage) {
+    currentPage = 0;
+    clearSelection();
+  } else if (keepPage && currentPage !== 0) {
+    return;
+  }
+  await renderList();
 }
 
 export function getSelectedIds() {
   return new Set(selectedIds);
+}
+
+export async function deleteSelectedRecords() {
+  const ids = [...selectedIds];
+  if (ids.length === 0) return 0;
+  await flushPendingSave();
+
+  let deleted = 0;
+  const errors = [];
+  for (const id of ids) {
+    const result = await window.clipboardAPI.deleteRecord(id);
+    if (result.ok) deleted += 1;
+    else errors.push(result.error);
+  }
+
+  selectedIds.clear();
+  state.selectedRecordId = null;
+  resetDetail();
+  await Promise.all([refreshList(), refreshStats()]);
+
+  if (errors.length > 0) {
+    alert(`有 ${errors.length} 条记录删除失败：${errors[0]}`);
+  }
+  return deleted;
 }

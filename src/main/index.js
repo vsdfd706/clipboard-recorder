@@ -1,18 +1,27 @@
-const { app, BrowserWindow } = require('electron');
-const path = require('path');
+const { app, BrowserWindow, Notification } = require('electron');
 const fs = require('fs');
+const path = require('path');
 const dbModule = require('./database');
+const { migrateLegacyData } = require('./data-dir');
 const { ClipboardMonitor } = require('./clipboard');
 const { registerIpcHandlers } = require('./ipc-handlers');
 const { createTray } = require('./tray');
 
 let win = null;
-let tray = null;
+let trayController = null;
 let monitor = null;
 let db = null;
 let settings = {};
+let bootstrapped = false;
 
-const DATA_DIR = path.join(app.getPath('appData'), 'clipboard-recorder');
+const APP_NAME = '剪贴簿';
+const DATA_DIR = path.join(app.getPath('appData'), 'clipbook');
+const LEGACY_DATA_DIR = path.join(app.getPath('appData'), 'clipboard-recorder');
+const ICON_PATH = path.join(__dirname, '..', '..', 'assets', 'icon.png');
+
+function clampMaxRecords(value) {
+  return Math.max(0, Math.min(1_000_000, Math.floor(Number(value) || 0)));
+}
 
 function loadSettings() {
   const settingsPath = path.join(DATA_DIR, 'settings.json');
@@ -21,107 +30,247 @@ function loadSettings() {
     minimizeToTray: true,
     monitoringEnabled: true,
     notifyNewRecord: false,
-    maxRecords: 0,
+    maxRecords: 1000,
     theme: 'light',
-    customDataDir: '',
     _dataDir: DATA_DIR,
   };
 
   try {
     if (fs.existsSync(settingsPath)) {
-      const data = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'));
-      return { ...defaults, ...data, _dataDir: DATA_DIR };
+      const saved = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+      return {
+        ...defaults,
+        ...saved,
+        launchOnStartup: Boolean(saved.launchOnStartup),
+        minimizeToTray: saved.minimizeToTray !== false,
+        monitoringEnabled: saved.monitoringEnabled !== false,
+        notifyNewRecord: Boolean(saved.notifyNewRecord),
+        maxRecords: clampMaxRecords(saved.maxRecords ?? defaults.maxRecords),
+        theme: saved.theme === 'dark' ? 'dark' : 'light',
+        _dataDir: DATA_DIR,
+      };
     }
-  } catch (e) {
-    // 解析失败则使用默认值
+  } catch (error) {
+    console.warn('无法读取设置，已使用默认值:', error.message);
   }
   return defaults;
 }
 
 function saveSettings() {
-  const settingsPath = path.join(DATA_DIR, 'settings.json');
+  fs.mkdirSync(DATA_DIR, { recursive: true });
   const toSave = { ...settings };
   delete toSave._dataDir;
-  fs.writeFileSync(settingsPath, JSON.stringify(toSave, null, 2));
+  fs.writeFileSync(
+    path.join(DATA_DIR, 'settings.json'),
+    JSON.stringify(toSave, null, 2),
+    'utf8',
+  );
+}
+
+function sendToRenderer(channel, payload) {
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+    win.webContents.send(channel, payload);
+  }
+}
+
+function refreshTray() {
+  if (trayController) trayController.refreshMenu();
+}
+
+function applySetting(key, value) {
+  settings[key] = value;
+
+  if (key === 'monitoringEnabled') {
+    if (value) monitor.start();
+    else monitor.stop();
+    sendToRenderer('monitor:status-changed', monitor.isRunning());
+    refreshTray();
+  }
+
+  if (key === 'maxRecords') {
+    dbModule.trimRecords(db, value);
+    sendToRenderer('stats:updated', dbModule.getStats(db));
+  }
+
+  if (key === 'launchOnStartup' && app.isPackaged) {
+    app.setLoginItemSettings({
+      openAtLogin: Boolean(value),
+      path: process.execPath,
+    });
+  }
+
+  if (key === 'theme' && win && !win.isDestroyed()) {
+    win.setBackgroundColor(value === 'dark' ? '#1c1c1e' : '#f5f5f7');
+  }
+}
+
+function toggleMonitoring() {
+  applySetting('monitoringEnabled', !monitor.isRunning());
+  saveSettings();
+  return monitor.isRunning();
+}
+
+function showWindow() {
+  if (!bootstrapped) return;
+  if (!win || win.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
 }
 
 function createWindow() {
+  if (win && !win.isDestroyed()) {
+    showWindow();
+    return;
+  }
+
   win = new BrowserWindow({
-    width: 900,
-    height: 600,
-    minWidth: 600,
-    minHeight: 400,
-    title: '剪贴板记录器',
+    width: 960,
+    height: 680,
+    minWidth: 640,
+    minHeight: 460,
+    show: false,
+    title: APP_NAME,
+    icon: ICON_PATH,
+    backgroundColor: settings.theme === 'dark' ? '#1c1c1e' : '#f5f5f7',
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'index.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
 
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 
-  // 关闭窗口时最小化到托盘
+  win.once('ready-to-show', () => {
+    if (!win || win.isDestroyed()) return;
+    win.show();
+    win.focus();
+  });
+
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => {
+    event.preventDefault();
+  });
+
+  win.webContents.on('did-finish-load', () => {
+    sendToRenderer('monitor:status-changed', monitor.isRunning());
+    sendToRenderer('stats:updated', dbModule.getStats(db));
+  });
+
   win.on('close', (event) => {
     if (!app.isQuitting && settings.minimizeToTray) {
       event.preventDefault();
       win.hide();
     }
   });
+
+  win.on('closed', () => {
+    win = null;
+  });
 }
 
-app.whenReady().then(() => {
-  // Init database
-  const { db: database, imagesDir, filesDir } = dbModule.initDatabase(DATA_DIR);
-  db = database;
+async function handleNewRecord(record) {
+  dbModule.addRecord(db, record);
+  dbModule.trimRecords(db, settings.maxRecords);
 
-  // Load settings
+  sendToRenderer('clipboard:new-record', record);
+  sendToRenderer('stats:updated', dbModule.getStats(db));
+
+  if (settings.notifyNewRecord && Notification.isSupported()) {
+    new Notification({
+      title: '剪贴簿 · 已记录',
+      body: '新内容已安全保存到本机。',
+      silent: true,
+    }).show();
+  }
+}
+
+async function bootstrap() {
+  app.setName(APP_NAME);
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.vsdfd706.clipbook');
+  }
+
+  const migration = migrateLegacyData(LEGACY_DATA_DIR, DATA_DIR);
+  if (migration.moveError) {
+    console.warn('旧数据目录无法直接移动，已复制并保留原目录:', migration.moveError);
+  }
   settings = loadSettings();
-  saveSettings(); // 确保文件存在
+  saveSettings();
 
-  // Init clipboard monitor
-  monitor = new ClipboardMonitor(db, imagesDir, filesDir, (record) => {
-    dbModule.addRecord(db, record);
+  const database = dbModule.initDatabase(DATA_DIR);
+  db = database.db;
 
-    // Enforce max records limit
-    if (settings.maxRecords > 0) {
-      const count = dbModule.getRecordCount(db);
-      if (count > settings.maxRecords) {
-        const excess = count - settings.maxRecords;
-        dbModule.deleteOldestRecords(db, excess);
-      }
-    }
+  monitor = new ClipboardMonitor(
+    db,
+    database.imagesDir,
+    database.filesDir,
+    handleNewRecord,
+  );
 
-    if (win) {
-      const stats = dbModule.getStats(db);
-      win.webContents.send('clipboard:new-record', record);
-      win.webContents.send('stats:updated', stats);
-    }
+  if (settings.monitoringEnabled) monitor.start();
+  dbModule.trimRecords(db, settings.maxRecords);
+
+  if (app.isPackaged) {
+    app.setLoginItemSettings({
+      openAtLogin: settings.launchOnStartup,
+      path: process.execPath,
+    });
+  }
+
+  registerIpcHandlers({
+    db,
+    monitor,
+    settings,
+    getWin: () => win,
+    saveSettings,
+    applySetting,
   });
 
-  // Start monitoring if enabled
-  if (settings.monitoringEnabled) {
-    monitor.start();
-  }
-
-  // Register IPC handlers
-  registerIpcHandlers({ db, imagesDir, filesDir, monitor, settings, getWin: () => win });
-
-  // Create window
   createWindow();
+  bootstrapped = true;
 
-  // Create tray
-  tray = createTray({ monitor, getWin: () => win });
-});
+  trayController = createTray({
+    getWin: () => win,
+    isMonitoring: () => monitor.isRunning(),
+    toggleMonitoring,
+    showWindow,
+  });
+}
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    // Don't quit; keep running in tray
-  }
-});
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
 
-app.on('before-quit', () => {
-  app.isQuitting = true;
-  if (monitor) monitor.stop();
-  if (db) db.close();
-});
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', showWindow);
+
+  app.whenReady()
+    .then(bootstrap)
+    .catch((error) => {
+      console.error('应用启动失败:', error);
+      app.quit();
+    });
+
+  app.on('activate', showWindow);
+
+  app.on('window-all-closed', () => {
+    // Keep running in the tray. The tray or a second launch can recreate the
+    // window when needed.
+  });
+
+  app.on('before-quit', () => {
+    app.isQuitting = true;
+    if (monitor) monitor.stop();
+    if (db) {
+      db.close();
+      db = null;
+    }
+  });
+}

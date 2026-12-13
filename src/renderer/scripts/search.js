@@ -19,14 +19,14 @@ export function initSearch() {
     filters.search = searchInput.value.trim();
     searchClear.style.display = filters.search ? 'block' : 'none';
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(refreshList, 200);
+    searchTimer = setTimeout(() => void refreshList({ resetPage: true }), 250);
   });
 
   searchClear.addEventListener('click', () => {
     searchInput.value = '';
     filters.search = '';
     searchClear.style.display = 'none';
-    refreshList();
+    void refreshList({ resetPage: true });
   });
 
   // Hide clear button initially
@@ -35,17 +35,17 @@ export function initSearch() {
   // Filter dropdowns
   filterTime.addEventListener('change', () => {
     filters.timeRange = filterTime.value;
-    refreshList();
+    void refreshList({ resetPage: true });
   });
 
   filterType.addEventListener('change', () => {
     filters.type = filterType.value;
-    refreshList();
+    void refreshList({ resetPage: true });
   });
 
   // Ctrl+F to focus search
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
       e.preventDefault();
       searchInput.focus();
       searchInput.select();

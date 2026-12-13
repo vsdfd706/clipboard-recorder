@@ -1,26 +1,61 @@
-const { ipcMain, clipboard, nativeImage } = require('electron');
-const dbModule = require('./database');
+const { clipboard, ipcMain, nativeImage } = require('electron');
+const { pathToFileURL } = require('url');
 const fs = require('fs');
-const path = require('path');
+const dbModule = require('./database');
 
-function registerIpcHandlers({ db, monitor, settings, getWin }) {
-  // ── Records ──
+const SETTING_VALIDATORS = {
+  launchOnStartup: (value) => Boolean(value),
+  minimizeToTray: (value) => Boolean(value),
+  monitoringEnabled: (value) => Boolean(value),
+  notifyNewRecord: (value) => Boolean(value),
+  maxRecords: (value) => Math.max(0, Math.min(1_000_000, Math.floor(Number(value) || 0))),
+  theme: (value) => (value === 'dark' ? 'dark' : 'light'),
+};
 
-  ipcMain.handle('records:list', (_event, filters) => {
-    return dbModule.getRecords(db, filters || {});
+function assertRecordId(id) {
+  if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
+    throw new Error('无效的记录 ID');
+  }
+}
+
+function registerIpcHandlers({
+  db,
+  monitor,
+  settings,
+  getWin,
+  saveSettings,
+  applySetting,
+}) {
+  ipcMain.handle('records:list', (_event, filters = {}) => {
+    const safeFilters = filters || {};
+    return dbModule.getRecords(db, {
+      ...safeFilters,
+      limit: Math.min(500, Math.max(1, Number(safeFilters.limit) || 200)),
+      offset: Math.min(10_000_000, Math.max(0, Number(safeFilters.offset) || 0)),
+    });
   });
 
   ipcMain.handle('records:get', (_event, id) => {
-    return dbModule.getRecordById(db, id) || null;
+    assertRecordId(id);
+    const record = dbModule.getRecordById(db, id);
+    if (!record) return null;
+    if (record.type === 'image' && record.file_path) {
+      return { ...record, image_url: pathToFileURL(record.file_path).href };
+    }
+    return record;
   });
 
-  ipcMain.handle('records:update', (_event, id, data) => {
-    dbModule.updateRecord(db, id, data);
-    return { ok: true };
+  ipcMain.handle('records:update', (_event, id, data = {}) => {
+    assertRecordId(id);
+    const update = {};
+    if (typeof data.content === 'string') update.content = data.content;
+    if (typeof data.note === 'string') update.note = data.note;
+    return dbModule.updateRecord(db, id, update);
   });
 
   ipcMain.handle('records:delete', (_event, id) => {
     try {
+      assertRecordId(id);
       dbModule.moveToTrash(db, id);
       return { ok: true };
     } catch (error) {
@@ -29,28 +64,34 @@ function registerIpcHandlers({ db, monitor, settings, getWin }) {
   });
 
   ipcMain.handle('records:copy-to-clipboard', (_event, id) => {
-    const record = dbModule.getRecordById(db, id);
-    if (!record) return { ok: false, error: '记录未找到' };
+    try {
+      assertRecordId(id);
+      const record = dbModule.getRecordById(db, id);
+      if (!record) return { ok: false, error: '记录未找到' };
 
-    if (record.type === 'text') {
-      clipboard.writeText(record.content);
-    } else if (record.type === 'image' && record.file_path) {
-      const img = nativeImage.createFromPath(record.file_path);
-      clipboard.writeImage(img);
-    } else if (record.type === 'file') {
-      return { ok: false, error: '文件类型暂不支持复制到剪贴板' };
+      if (record.type === 'text') {
+        clipboard.writeText(record.content || '');
+      } else if (record.type === 'image' && record.file_path) {
+        if (!fs.existsSync(record.file_path)) {
+          return { ok: false, error: '图片文件已丢失' };
+        }
+        const image = nativeImage.createFromPath(record.file_path);
+        if (image.isEmpty()) return { ok: false, error: '图片无法读取' };
+        clipboard.writeImage(image);
+      } else if (record.type === 'file') {
+        return { ok: false, error: '文件记录仅保存路径，暂不支持直接恢复文件列表' };
+      }
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error.message };
     }
-    return { ok: true };
   });
 
-  // ── Trash ──
-
-  ipcMain.handle('trash:list', () => {
-    return dbModule.getTrashRecords(db);
-  });
+  ipcMain.handle('trash:list', () => dbModule.getTrashRecords(db));
 
   ipcMain.handle('trash:restore', (_event, id) => {
     try {
+      assertRecordId(id);
       dbModule.restoreFromTrash(db, id);
       return { ok: true };
     } catch (error) {
@@ -60,8 +101,8 @@ function registerIpcHandlers({ db, monitor, settings, getWin }) {
 
   ipcMain.handle('trash:delete-permanent', (_event, id) => {
     try {
-      const result = dbModule.permanentDelete(db, id);
-      return { ok: true, ...result };
+      assertRecordId(id);
+      return { ok: true, ...dbModule.permanentDelete(db, id) };
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -69,65 +110,44 @@ function registerIpcHandlers({ db, monitor, settings, getWin }) {
 
   ipcMain.handle('trash:empty', () => {
     try {
-      const result = dbModule.emptyTrash(db);
-      return { ok: true, ...result };
+      return { ok: true, ...dbModule.emptyTrash(db) };
     } catch (error) {
       return { ok: false, error: error.message };
     }
   });
 
-  // ── Settings ──
-
   ipcMain.handle('settings:get', () => {
-    return { ...settings };
+    const result = { ...settings };
+    delete result._dataDir;
+    return result;
   });
 
   ipcMain.handle('settings:set', (_event, key, value) => {
-    settings[key] = value;
-    // Persist settings to disk
-    // _dataDir is set by main/index.js during settings initialization
-    // 注意：settings 持久化在此处处理，因为 settings 存在于主进程作用域。
-    // index.js 中的 saveSettings() 仅用于初始文件创建。
-    const settingsPath = path.join(settings._dataDir, 'settings.json');
-    const toSave = { ...settings };
-    delete toSave._dataDir;
-    fs.writeFileSync(settingsPath, JSON.stringify(toSave, null, 2));
-    return { ok: true };
-  });
+    const validator = SETTING_VALIDATORS[key];
+    if (!validator) return { ok: false, error: '未知设置项' };
 
-  // ── Monitor ──
+    const normalized = validator(value);
+    settings[key] = normalized;
+    applySetting(key, normalized);
+    saveSettings();
+    return { ok: true, value: normalized };
+  });
 
   ipcMain.handle('monitor:toggle', () => {
-    if (monitor.isRunning()) {
-      monitor.stop();
-    } else {
-      monitor.start();
-    }
-    const status = monitor.isRunning();
-    const win = getWin();
-    if (win) {
-      win.webContents.send('monitor:status-changed', status);
-    }
-    return status;
-  });
-
-  ipcMain.handle('monitor:status', () => {
+    applySetting('monitoringEnabled', !monitor.isRunning());
+    saveSettings();
     return monitor.isRunning();
   });
 
-  // ── Stats ──
+  ipcMain.handle('monitor:status', () => monitor.isRunning());
 
-  ipcMain.handle('stats:get', () => {
-    return dbModule.getStats(db);
-  });
-
-  // ── Window control ──
+  ipcMain.handle('stats:get', () => dbModule.getStats(db));
 
   ipcMain.handle('window:hide', () => {
     const win = getWin();
-    if (win) win.hide();
+    if (win && !win.isDestroyed()) win.hide();
     return { ok: true };
   });
 }
 
-module.exports = { registerIpcHandlers };
+module.exports = { registerIpcHandlers, SETTING_VALIDATORS };

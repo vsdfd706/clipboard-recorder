@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="background" x1="112" y1="82" x2="912" y2="942" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#07162F"/>
+      <stop offset="0.46" stop-color="#0B47A1"/>
+      <stop offset="1" stop-color="#0A84FF"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="translate(270 180) rotate(45) scale(780 760)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#69DCFF" stop-opacity="0.46"/>
+      <stop offset="1" stop-color="#07142E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="card" x1="240" y1="210" x2="780" y2="840" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="0.7" stop-color="#FAFCFF"/>
+      <stop offset="1" stop-color="#E8F4FF"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="42" y="42" width="940" height="940" rx="218" fill="url(#background)"/>
+  <rect x="42" y="42" width="940" height="940" rx="218" fill="url(#glow)"/>
+  <path d="M42 274C42 146 146 42 274 42h476c128 0 232 104 232 232v96C760 238 510 190 302 306 184 373 100 472 42 602V274Z" fill="#FFFFFF" opacity="0.055"/>
+
+  <rect x="224" y="176" width="576" height="670" rx="126" fill="url(#card)"/>
+  <rect x="383" y="132" width="258" height="136" rx="68" fill="#101B2D" stroke="#65CAFF" stroke-width="14"/>
+  <rect x="440" y="177" width="144" height="46" rx="23" fill="#40A9FF"/>
+  <rect x="322" y="348" width="374" height="38" rx="19" fill="#17243A"/>
+  <rect x="322" y="430" width="306" height="38" rx="19" fill="#B8C6D8"/>
+  <rect x="322" y="512" width="348" height="38" rx="19" fill="#B8C6D8"/>
+  <rect x="322" y="594" width="228" height="38" rx="19" fill="#D1D9E4"/>
+  <circle cx="734" cy="738" r="90" fill="#101B2D" stroke="#FFFFFF" stroke-width="18"/>
+  <circle cx="734" cy="738" r="49" fill="#31E2A1"/>
+</svg>

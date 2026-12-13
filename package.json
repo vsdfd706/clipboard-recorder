@@ -1,20 +1,30 @@
 {
-  "name": "clipboard-recorder",
-  "version": "1.0.0",
-  "description": "Clipboard history recorder with search and trash recovery",
+  "name": "clipbook",
+  "version": "1.2.0",
+  "description": "剪贴簿 - 开源的桌面剪贴板历史管理器",
+  "author": "JGG",
+  "license": "MIT",
   "main": "src/main/index.js",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "electron .",
     "build": "electron-builder",
-    "rebuild": "electron-rebuild",
-    "test": "electron src/main/run-tests.js --no-sandbox"
+    "rebuild": "electron-builder install-app-deps",
+    "postinstall": "electron-builder install-app-deps",
+    "check": "node scripts/check.js",
+    "test": "electron src/main/run-tests.js --no-sandbox",
+    "test:renderer": "electron tests/renderer-smoke.js --no-sandbox"
   },
   "dependencies": {
-    "better-sqlite3": "^11.7.0"
+    "better-sqlite3": "^13.2.0"
   },
   "devDependencies": {
-    "@electron/rebuild": "^3.7.0",
-    "electron": "^33.3.0",
-    "electron-builder": "^25.1.0"
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "overrides": {
+    "tar": "^8.1.8"
   }
 }

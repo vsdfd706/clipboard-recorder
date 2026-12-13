@@ -1,64 +1,130 @@
-const path = require('path');
-const os = require('os');
-const fs = require('fs');
+const assert = require('assert/strict');
 const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const dbModule = require('./database');
+const { migrateLegacyData } = require('./data-dir');
+const { parseFileList, POLL_INTERVAL_MS } = require('./clipboard');
 
-const testDir = path.join(os.tmpdir(), 'clipboard-recorder-test-' + Date.now());
-const { db, imagesDir, filesDir } = dbModule.initDatabase(testDir);
+const testDir = path.join(os.tmpdir(), `clipbook-test-${Date.now()}`);
+const { db, imagesDir } = dbModule.initDatabase(testDir);
 
-let hasFailed = false;
-const originalAssert = console.assert;
-console.assert = (condition, message) => {
-  if (!condition) {
-    hasFailed = true;
-    originalAssert.call(console, condition, message);
+function trashIdFor(recordId) {
+  return dbModule.getTrashRecords(db).find((item) => item.record_id === recordId)?.id;
+}
+
+try {
+  const legacyDir = path.join(testDir, 'legacy-data');
+  const renamedDir = path.join(testDir, 'renamed-data');
+  fs.mkdirSync(legacyDir, { recursive: true });
+  fs.writeFileSync(path.join(legacyDir, 'settings.json'), '{}');
+  const migration = migrateLegacyData(legacyDir, renamedDir);
+  assert.equal(migration.migrated, true);
+  assert.equal(fs.existsSync(path.join(renamedDir, 'settings.json')), true);
+  assert.equal(fs.existsSync(legacyDir), false);
+
+  const existingLegacy = path.join(testDir, 'existing-legacy');
+  const existingCurrent = path.join(testDir, 'existing-current');
+  fs.mkdirSync(existingLegacy);
+  fs.mkdirSync(existingCurrent);
+  fs.writeFileSync(path.join(existingLegacy, 'value.txt'), 'legacy');
+  fs.writeFileSync(path.join(existingCurrent, 'value.txt'), 'current');
+  migrateLegacyData(existingLegacy, existingCurrent);
+  assert.equal(fs.readFileSync(path.join(existingCurrent, 'value.txt'), 'utf8'), 'current');
+
+  assert.equal(POLL_INTERVAL_MS, 300);
+  assert.deepEqual(
+    parseFileList('file:///C:/Temp/a%20b.txt\r\nfile:///D:/c.txt'),
+    ['C:\\Temp\\a b.txt', 'D:\\c.txt'],
+  );
+  const utf16Files = Buffer.from('C:\\Temp\\one.txt\0D:\\Temp\\two.txt\0', 'utf16le');
+  assert.deepEqual(
+    parseFileList(utf16Files),
+    ['C:\\Temp\\one.txt', 'D:\\Temp\\two.txt'],
+  );
+
+  const textId = crypto.randomUUID();
+  dbModule.addRecord(db, {
+    id: textId,
+    type: 'text',
+    content: 'Hello world',
+    sourceApp: 'test',
+  });
+  assert.equal(dbModule.getRecordById(db, textId).content, 'Hello world');
+  assert.equal(dbModule.getRecords(db, { search: 'Hello' }).length, 1);
+
+  dbModule.updateRecord(db, textId, { content: 'Updated text', note: 'keyword' });
+  const updated = dbModule.getRecordById(db, textId);
+  assert.equal(updated.content, 'Updated text');
+  assert.equal(updated.note, 'keyword');
+  assert.equal(dbModule.getRecords(db, { search: 'keyword' }).length, 1);
+
+  dbModule.moveToTrash(db, textId);
+  assert.equal(dbModule.getRecordById(db, textId), undefined);
+  assert.ok(trashIdFor(textId));
+  dbModule.restoreFromTrash(db, trashIdFor(textId));
+  assert.equal(dbModule.getRecordById(db, textId).is_deleted, 0);
+
+  dbModule.moveToTrash(db, textId);
+  dbModule.permanentDelete(db, trashIdFor(textId));
+  assert.equal(dbModule.getRecordById(db, textId), undefined);
+
+  const externalFile = path.join(testDir, 'user-original.txt');
+  fs.writeFileSync(externalFile, 'user data');
+  const fileId = crypto.randomUUID();
+  dbModule.addRecord(db, {
+    id: fileId,
+    type: 'file',
+    content: externalFile,
+    filePath: externalFile,
+    fileName: 'user-original.txt',
+  });
+  dbModule.moveToTrash(db, fileId);
+  dbModule.permanentDelete(db, trashIdFor(fileId));
+  assert.equal(fs.existsSync(externalFile), true, 'external file must never be deleted');
+
+  const ownedImage = path.join(imagesDir, 'owned.png');
+  fs.writeFileSync(ownedImage, 'managed image');
+  const imageId = crypto.randomUUID();
+  dbModule.addRecord(db, {
+    id: imageId,
+    type: 'image',
+    filePath: ownedImage,
+    fileName: 'owned.png',
+  });
+  assert.equal(dbModule.getRecordById(db, imageId).managed_file, 1);
+  dbModule.moveToTrash(db, imageId);
+  dbModule.permanentDelete(db, trashIdFor(imageId));
+  assert.equal(fs.existsSync(ownedImage), false, 'managed image should be removed');
+
+  const oldId = crypto.randomUUID();
+  dbModule.addRecord(db, { id: oldId, type: 'text', content: 'old record' });
+  db.prepare("UPDATE records SET created_at = '2000-01-01T00:00:00.000Z' WHERE id = ?")
+    .run(oldId);
+  assert.equal(
+    dbModule.getRecords(db, { timeRange: 'today' }).some((record) => record.id === oldId),
+    false,
+  );
+
+  for (let index = 0; index < 5; index += 1) {
+    dbModule.addRecord(db, {
+      id: crypto.randomUUID(),
+      type: 'text',
+      content: `trim-${index}`,
+    });
   }
-};
+  dbModule.trimRecords(db, 2);
+  assert.equal(dbModule.getRecordCount(db), 2);
+  assert.equal(dbModule.getRecords(db, { limit: 1 }).length, 1);
 
-// Test: add text record
-const id1 = crypto.randomUUID();
-dbModule.addRecord(db, { id: id1, type: 'text', content: 'Hello world', sourceApp: 'test' });
-const rec = dbModule.getRecordById(db, id1);
-console.assert(rec.content === 'Hello world', 'addRecord text failed');
-console.assert(rec.type === 'text', 'type mismatch');
+  const paged = dbModule.getRecords(db, { limit: 1, offset: 1 });
+  assert.equal(paged.length, 1);
+  assert.notEqual(paged[0].id, dbModule.getRecords(db, { limit: 1 })[0].id);
 
-// Test: getRecords with search
-const results = dbModule.getRecords(db, { search: 'Hello' });
-console.assert(results.length === 1, 'search failed');
-
-// Test: update
-dbModule.updateRecord(db, id1, { content: 'Updated text' });
-const updated = dbModule.getRecordById(db, id1);
-console.assert(updated.content === 'Updated text', 'update failed');
-
-// Test: soft delete to trash to restore
-dbModule.moveToTrash(db, id1);
-const trashed = dbModule.getTrashRecords(db);
-console.assert(trashed.length === 1, 'moveToTrash failed');
-
-dbModule.restoreFromTrash(db, trashed[0].id);
-const restored = dbModule.getRecordById(db, id1);
-console.assert(restored && restored.is_deleted === 0, 'restore failed');
-
-// Test: permanent delete
-dbModule.moveToTrash(db, id1);
-const trashed2 = dbModule.getTrashRecords(db);
-dbModule.permanentDelete(db, trashed2[0].id);
-console.assert(dbModule.getTrashRecords(db).length === 0, 'permanentDelete failed');
-
-// Test: stats
-const stats = dbModule.getStats(db);
-console.assert(stats.trash === 0, 'stats trash failed');
-
-// Cleanup
-db.close();
-fs.rmSync(testDir, { recursive: true, force: true });
-
-if (hasFailed) {
-  console.error('Some database tests failed!');
-  process.exit(1);
-} else {
+  assert.deepEqual(dbModule.getStats(db), { records: 2, trash: 0 });
   console.log('All database tests passed!');
-  process.exit(0);
+} finally {
+  db.close();
+  fs.rmSync(testDir, { recursive: true, force: true });
 }

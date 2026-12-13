@@ -39,4 +39,9 @@ contextBridge.exposeInMainWorld('clipboardAPI', {
     ipcRenderer.on('monitor:status-changed', listener);
     return () => ipcRenderer.removeListener('monitor:status-changed', listener);
   },
+  onStatsUpdated: (callback) => {
+    const listener = (_event, stats) => callback(stats);
+    ipcRenderer.on('stats:updated', listener);
+    return () => ipcRenderer.removeListener('stats:updated', listener);
+  },
 });

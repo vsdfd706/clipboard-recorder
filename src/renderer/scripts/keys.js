@@ -1,69 +1,45 @@
-// src/renderer/scripts/keys.js
-import { state } from './app.js';
+import { refreshStats, state, switchTab } from './app.js';
+import { deleteSelectedRecords } from './list.js';
+import { initTrashView } from './trash.js';
 
 export function initKeys() {
-  document.addEventListener('keydown', (e) => {
-    // Delete key: soft delete selected records
-    if (e.key === 'Delete' && !e.ctrlKey && !e.shiftKey) {
-      // Only if not editing text
-      if (isEditingInput(e.target)) return;
+  document.addEventListener('keydown', (event) => {
+    const key = event.key.toLowerCase();
 
-      e.preventDefault();
-      if (state.activeTab === 'records') {
-        deleteSelectedRecords();
-      } else if (state.activeTab === 'trash') {
-        // In trash, plain Delete does nothing (safety)
-      }
+    if (event.key === 'Delete' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      if (isEditingInput(event.target) || state.activeTab !== 'records') return;
+      event.preventDefault();
+      void deleteSelectedRecords();
     }
 
-    // Ctrl+Shift+Delete: empty trash with confirmation (only in trash view)
-    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'Delete') {
-      if (isEditingInput(e.target)) return;
-      e.preventDefault();
-      if (state.activeTab === 'trash') {
-        // In trash tab, permanently delete the most recently focused trash item
-        // (the trash view's button click handler manages the confirm dialog)
-        const confirmed = confirm('确定要永久删除回收站中的所有内容吗？此操作不可撤销。');
-        if (!confirmed) return;
-        window.clipboardAPI.emptyTrash().then(() => {
-          document.querySelector('.tab[data-tab="trash"]').click();
-        });
-      }
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key === 'Delete') {
+      if (isEditingInput(event.target) || state.activeTab !== 'trash') return;
+      event.preventDefault();
+      const confirmed = confirm('确定要永久删除回收站中的所有内容吗？此操作不可撤销。');
+      if (!confirmed) return;
+      void window.clipboardAPI.emptyTrash().then(async (result) => {
+        if (!result.ok) {
+          alert(result.error || '清空回收站失败');
+          return;
+        }
+        await Promise.all([initTrashView(), refreshStats()]);
+      });
     }
 
-    // Ctrl+N: switch to records tab
-    if ((e.ctrlKey || e.metaKey) && e.key === 'n') {
-      e.preventDefault();
-      document.querySelector('.tab[data-tab="records"]').click();
+    if ((event.ctrlKey || event.metaKey) && key === 'n') {
+      event.preventDefault();
+      switchTab('records');
     }
 
-    // Ctrl+H: hide window to tray
-    if ((e.ctrlKey || e.metaKey) && e.key === 'h') {
-      e.preventDefault();
-      window.clipboardAPI.hideWindow();
+    if ((event.ctrlKey || event.metaKey) && key === 'h') {
+      event.preventDefault();
+      void window.clipboardAPI.hideWindow();
     }
   });
 }
 
-function isEditingInput(el) {
-  const tag = el.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
-}
-
-async function deleteSelectedRecords() {
-  const { getSelectedIds, refreshList } = await import('./list.js');
-  const ids = getSelectedIds();
-  if (ids.size === 0) return;
-
-  for (const id of ids) {
-    await window.clipboardAPI.deleteRecord(id);
-  }
-
-  refreshList();
-  const { refreshStats } = await import('./app.js');
-  refreshStats();
-
-  // Clear detail panel
-  document.getElementById('detail-content').style.display = 'none';
-  document.getElementById('detail-placeholder').style.display = 'flex';
+function isEditingInput(element) {
+  const tag = element?.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' ||
+    Boolean(element?.isContentEditable);
 }

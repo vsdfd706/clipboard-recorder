@@ -5,8 +5,9 @@ app.commandLine.appendSwitch('no-sandbox');
 app.on('ready', () => {
   try {
     require('./database.test');
+    app.exit(0);
   } catch (err) {
     console.error('Test error:', err);
-    process.exit(1);
+    app.exit(1);
   }
 });

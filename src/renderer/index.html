@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' file: data:">
-  <title>剪贴板记录器</title>
+  <title>剪贴簿</title>
   <link rel="stylesheet" href="styles/main.css">
 </head>
 <body>
@@ -42,7 +42,12 @@
     <main id="main-content">
       <!-- 左侧面板：记录列表 -->
       <aside id="left-panel">
-        <div id="record-list" class="list-container"></div>
+        <div id="record-list" class="list-container" role="listbox" aria-label="剪贴板记录"></div>
+        <nav id="pagination" class="pagination" aria-label="记录分页" hidden>
+          <button id="page-prev" class="btn btn-sm" type="button">上一页</button>
+          <span id="page-label">第 1 页</span>
+          <button id="page-next" class="btn btn-sm" type="button">下一页</button>
+        </nav>
       </aside>
 
       <!-- 分隔线（可拖拽） -->
@@ -71,6 +76,7 @@
               <!-- 文件信息 -->
               <div id="detail-file-info" class="file-info" style="display:none">
                 <span id="detail-file-name"></span>
+                <span id="detail-file-path" class="file-path"></span>
               </div>
               <!-- 备注（图片/文件类型） -->
               <div id="detail-note-group" style="display:none">
@@ -79,7 +85,7 @@
               </div>
             </div>
             <div class="detail-actions">
-              <span id="detail-save-status" class="save-status"></span>
+              <span id="detail-save-status" class="save-status" aria-live="polite"></span>
               <button id="btn-copy-to-clipboard" class="btn">📋 复制到剪贴板</button>
               <button id="btn-delete-record" class="btn btn-danger">🗑 删除</button>
             </div>
@@ -92,7 +98,7 @@
             <h2>回收站</h2>
             <button id="btn-empty-trash" class="btn btn-danger btn-sm">清空回收站</button>
           </div>
-          <div id="trash-list" class="list-container"></div>
+          <div id="trash-list" class="list-container" aria-live="polite"></div>
         </div>
 
         <!-- 设置视图 -->

@@ -1,18 +1,19 @@
-# 📋 剪贴板记录器 (Clipboard Recorder)
+# 📋 剪贴簿 (Clipbook)
 
-一款基于 Electron 的桌面剪贴板管理工具。持续后台监控剪贴板变化，自动记录复制内容，支持编辑、搜索、删除和回收站功能。
+剪贴簿是一款基于 Electron 的桌面剪贴板历史管理工具。持续后台监控剪贴板变化，自动记录复制内容，支持编辑、搜索、分页、删除和回收站功能。所有记录默认只保存在本机。
 
 ## ✨ 功能
 
-- 🔄 **自动监控** — 200ms 轮询，自动捕获复制的文本、图片和文件
-- 🔒 **智能去重** — MD5 哈希去重，连续复制相同内容只保留一条
+- 🔄 **自动监控** — 300ms 轮询，按剪贴板格式读取，捕获文本、图片和文件
+- 🔒 **智能去重** — SHA-256 去重，连续复制相同内容只保留一条
 - ✏️ **随时编辑** — 点击即可编辑记录内容，1 秒防抖自动保存
-- 🔍 **搜索筛选** — 支持关键词搜索，按时间/类型筛选
+- 🔍 **搜索筛选** — 支持关键词搜索、按时间/类型筛选和 200 条分页
 - 🗑 **回收站** — 删除后进入回收站，可恢复或彻底删除
-- ⚙️ **设置灵活** — 开机自启、最小化到托盘、最大记录数限制
+- ⚙️ **设置灵活** — 开机自启、托盘、主题、通知和最大记录数限制
 - ⌨️ **快捷键** — Ctrl+F 搜索、Ctrl+N 切换列表、Delete 删除、Ctrl+H 隐藏窗口
-- 🎨 **苹果风格** — 毛玻璃工具栏、圆角卡片、SF Pro 字体、浅色主题
+- 🎨 **苹果风格** — 毛玻璃工具栏、圆角卡片、SF Pro 字体、深浅主题
 - 🌐 **全中文** — 界面、菜单、提示全部中文化
+- 🛡 **文件安全** — 清理历史只删除应用生成的图片，绝不删除用户原文件
 
 ## 🖼️ 界面
 
@@ -37,7 +38,7 @@
 
 ### 环境要求
 
-- [Node.js](https://nodejs.org/) 18+
+- [Node.js](https://nodejs.org/) 20+
 - Windows 10/11（macOS / Linux 也可运行）
 
 ### 安装与运行
@@ -47,11 +48,16 @@
 git clone https://github.com/vsdfd706/clipboard-recorder.git
 cd clipboard-recorder
 
-# 安装依赖
-npm install
+# 安装锁定版本的依赖
+npm ci
 
 # 编译原生模块（Electron 版本适配）
-npx electron-rebuild
+npm run rebuild
+
+# 语法检查与自动测试
+npm run check
+npm test
+npm run test:renderer
 
 # 启动应用
 npm start
@@ -82,8 +88,8 @@ npm run build
 src/
 ├── main/                  # 主进程
 │   ├── index.js           # 入口：app 生命周期，模块组装
-│   ├── database.js        # SQLite 数据库 CRUD
-│   ├── clipboard.js       # 剪贴板监控（轮询 + 去重）
+│   ├── database.js        # SQLite 数据库、迁移与安全文件清理
+│   ├── clipboard.js       # 剪贴板格式识别、轮询与去重
 │   ├── ipc-handlers.js    # IPC 通信处理
 │   └── tray.js            # 系统托盘
 ├── preload/
@@ -106,11 +112,23 @@ src/
 
 | 层 | 技术 |
 |---|------|
-| 桌面框架 | Electron 33 |
-| 数据库 | better-sqlite3 (SQLite) |
+| 桌面框架 | Electron 45 |
+| 数据库 | better-sqlite3 13 (SQLite) |
 | 前端 | HTML + CSS + 原生 JS (ES Modules) |
-| 打包 | electron-builder |
-| 存储位置 | `%APPDATA%/clipboard-recorder/` |
+| 打包 | electron-builder 26 |
+| 存储位置 | `%APPDATA%/clipbook/` |
+
+## 🔄 从旧版升级
+
+首次启动 1.2.0 时，如果检测到旧目录 `%APPDATA%/clipboard-recorder/`，剪贴簿会自动迁移历史记录、图片和设置。迁移失败时会保留旧目录，不会覆盖或删除已有数据。
+
+## 🔐 数据与性能
+
+- 默认最多保留 1000 条记录，可在设置页调整；`0` 表示不限制。
+- 列表只读取预览字段，并每次加载 200 条，避免大量长文本拖慢界面。
+- 图片按原始位图计算变更，只有新图片才编码为 PNG 并写入磁盘。
+- 回收站和“最大记录数”清理只会删除应用目录内的图片，文件类型记录引用的用户原路径不会被删除。
+- 当前版本对文件类型只记录路径；受 Electron 剪贴板限制，暂不直接恢复 Windows 文件列表。
 
 ## 📄 许可
 

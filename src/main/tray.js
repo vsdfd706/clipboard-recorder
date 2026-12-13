@@ -1,49 +1,28 @@
-const { Tray, Menu, nativeImage } = require('electron');
+const { app, Menu, Tray, nativeImage } = require('electron');
+const path = require('path');
 
-function createTray({ monitor, getWin, getIconPath }) {
-  // 程序化生成 16x16 托盘图标（无需外部文件）
-  const icon = nativeImage.createEmpty();
-  const tray = new Tray(icon);  // We'll use a simple colored icon
-
-  // Build a proper tray icon
-  updateTrayIcon(tray, monitor.isRunning());
+function createTray({ getWin, isMonitoring, toggleMonitoring, showWindow }) {
+  const iconPath = path.join(__dirname, '..', '..', 'assets', 'icon.png');
+  const icon = nativeImage.createFromPath(iconPath);
+  const tray = new Tray(icon.isEmpty()
+    ? nativeImage.createFromPath(process.execPath)
+    : icon.resize({ width: 16, height: 16 }));
 
   const buildMenu = () => {
-    const isMonitoring = monitor.isRunning();
+    const monitoring = isMonitoring();
     return Menu.buildFromTemplate([
       {
-        label: isMonitoring ? '暂停监控' : '恢复监控',
-        click: () => {
-          if (monitor.isRunning()) {
-            monitor.stop();
-          } else {
-            monitor.start();
-          }
-          updateTrayIcon(tray, monitor.isRunning());
-          const win = getWin();
-          if (win) {
-            win.webContents.send('monitor:status-changed', monitor.isRunning());
-          }
-        },
+        label: monitoring ? '暂停监控' : '恢复监控',
+        click: () => toggleMonitoring(),
       },
       {
-        label: '显示/隐藏窗口',
-        click: () => {
-          const win = getWin();
-          if (!win) return;
-          if (win.isVisible()) {
-            win.hide();
-          } else {
-            win.show();
-            win.focus();
-          }
-        },
+        label: '显示窗口',
+        click: () => showWindow(),
       },
       { type: 'separator' },
       {
         label: '退出',
         click: () => {
-          const app = require('electron').app;
           app.isQuitting = true;
           app.quit();
         },
@@ -51,46 +30,17 @@ function createTray({ monitor, getWin, getIconPath }) {
     ]);
   };
 
-  tray.setToolTip('剪贴板记录器');
-  tray.setContextMenu(buildMenu());
-
-  tray.on('right-click', () => {
+  const refreshMenu = () => {
+    tray.setToolTip(`剪贴簿 · ${isMonitoring() ? '监控中' : '已暂停'}`);
     tray.setContextMenu(buildMenu());
-  });
+  };
 
-  // Double-click tray icon to show window
-  tray.on('double-click', () => {
-    const win = getWin();
-    if (win) {
-      win.show();
-      win.focus();
-    }
-  });
+  refreshMenu();
+  tray.on('click', () => showWindow());
+  tray.on('right-click', refreshMenu);
+  tray.on('double-click', () => showWindow());
 
-  return tray;
-
-  function updateTrayIcon(tray, isMonitoring) {
-    // Create a 16x16 icon: green when monitoring, gray when paused
-    const size = 16;
-    const canvas = Buffer.alloc(size * size * 4);
-    const color = isMonitoring ? [0, 200, 100, 255] : [128, 128, 128, 255];
-
-    for (let i = 0; i < size * size; i++) {
-      const x = i % size;
-      const y = Math.floor(i / size);
-      const dist = Math.sqrt((x - 8) ** 2 + (y - 8) ** 2);
-      if (dist < 7) {
-        const offset = i * 4;
-        canvas[offset] = color[0];
-        canvas[offset + 1] = color[1];
-        canvas[offset + 2] = color[2];
-        canvas[offset + 3] = color[3];
-      }
-    }
-
-    const img = nativeImage.createFromBuffer(canvas, { width: size, height: size });
-    tray.setImage(img);
-  }
+  return { tray, refreshMenu };
 }
 
 module.exports = { createTray };

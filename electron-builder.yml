@@ -1,11 +1,12 @@
-appId: com.clipboard-recorder.app
-productName: Clipboard Recorder
+appId: com.vsdfd706.clipbook
+productName: 剪贴簿
 directories:
   output: dist
 files:
   - src/**/*
-  - assets/**/*
+  - assets/icon.png
   - package.json
+  - LICENSE
 win:
   target: nsis
   icon: assets/icon.png

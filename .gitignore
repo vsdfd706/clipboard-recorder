@@ -2,5 +2,9 @@ node_modules/
 dist/
 out/
 *.log
+*.exe
+*.exe.blockmap
 .DS_Store
 Thumbs.db
+assets/concepts/
+scripts/render-concepts.ps1
