@@ -4,6 +4,28 @@
   "description": "剪贴簿 - 开源的桌面剪贴板历史管理器",
   "author": "JGG",
   "license": "MIT",
+  "homepage": "https://github.com/vsdfd706/clipboard-recorder#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vsdfd706/clipboard-recorder.git"
+  },
+  "bugs": {
+    "url": "https://github.com/vsdfd706/clipboard-recorder/issues"
+  },
+  "keywords": [
+    "clipboard",
+    "clipboard-manager",
+    "clipboard-history",
+    "clipboard-recorder",
+    "paste-history",
+    "windows",
+    "desktop-app",
+    "electron",
+    "sqlite",
+    "productivity",
+    "privacy",
+    "open-source"
+  ],
   "main": "src/main/index.js",
   "engines": {
     "node": ">=20"
