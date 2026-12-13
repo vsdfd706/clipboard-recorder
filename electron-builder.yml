@@ -1,5 +1,6 @@
 appId: com.vsdfd706.clipbook
 productName: 剪贴簿
+buildDependenciesFromSource: true
 directories:
   output: dist
 files:
