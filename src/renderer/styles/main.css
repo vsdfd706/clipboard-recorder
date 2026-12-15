@@ -336,6 +336,14 @@ body.is-resizing {
   box-shadow: inset 0 0 0 1px var(--theme-accent-light);
 }
 
+.record-item.is-pinned {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.record-item.is-pinned.active {
+  box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 1px var(--theme-accent-light);
+}
+
 .record-item .item-preview {
   font-size: 13px;
   color: var(--text-primary);
@@ -354,6 +362,11 @@ body.is-resizing {
 }
 
 .record-item .item-meta .type-icon { font-size: 13px; }
+
+.record-item .pinned-indicator {
+  margin-left: auto;
+  color: var(--accent);
+}
 
 /* ── Right Panel ── */
 #right-panel {

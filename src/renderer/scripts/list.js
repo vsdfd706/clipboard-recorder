@@ -4,6 +4,7 @@ import { getFilters } from './search.js';
 
 const PAGE_SIZE = 200;
 const selectedIds = new Set();
+const recordsById = new Map();
 let currentPage = 0;
 let hasNextPage = false;
 let renderToken = 0;
@@ -71,9 +72,13 @@ export function initList() {
 function showContextMenu(x, y) {
   document.querySelector('.context-menu')?.remove();
 
+  const selectedId = selectedIds.values().next().value;
+  const selectedRecord = recordsById.get(selectedId);
+  const pinLabel = selectedRecord?.pinned ? '📍 取消置顶' : '📌 置顶';
   const menu = document.createElement('div');
   menu.className = 'context-menu';
   menu.innerHTML = `
+    <button class="context-menu-item" data-action="pin" type="button">${pinLabel}</button>
     <button class="context-menu-item" data-action="copy" type="button">📋 复制内容</button>
     <button class="context-menu-item danger" data-action="delete" type="button">🗑 删除</button>
   `;
@@ -89,6 +94,22 @@ function showContextMenu(x, y) {
       await flushPendingSave();
       const result = await window.clipboardAPI.copyToClipboard(id);
       if (!result.ok) alert(result.error || '复制失败');
+    }
+
+    if (action === 'pin') {
+      const id = selectedIds.values().next().value;
+      const record = recordsById.get(id);
+      if (!record) return;
+      await flushPendingSave();
+      const result = await window.clipboardAPI.setRecordPinned(
+        id,
+        !Boolean(record.pinned),
+      );
+      if (!result.ok) {
+        alert(result.error || '置顶失败');
+        return;
+      }
+      await refreshList({ keepPage: true });
     }
 
     if (action === 'delete') {
@@ -163,7 +184,11 @@ function formatTime(isoString) {
 
 function createRecordElement(record) {
   const item = document.createElement('div');
-  item.className = `record-item${selectedIds.has(record.id) ? ' active' : ''}`;
+  item.className = [
+    'record-item',
+    selectedIds.has(record.id) ? 'active' : '',
+    record.pinned ? 'is-pinned' : '',
+  ].filter(Boolean).join(' ');
   item.dataset.id = record.id;
   item.setAttribute('role', 'option');
   item.setAttribute('aria-selected', String(selectedIds.has(record.id)));
@@ -186,9 +211,16 @@ function createRecordElement(record) {
   meta.append(icon, time);
   if (record.note) {
     const note = document.createElement('span');
-    note.textContent = '📌';
+    note.textContent = '🗒️';
     note.title = '包含备注';
     meta.append(note);
+  }
+  if (record.pinned) {
+    const pin = document.createElement('span');
+    pin.className = 'pinned-indicator';
+    pin.textContent = '📌';
+    pin.title = '已置顶';
+    meta.append(pin);
   }
 
   item.append(preview, meta);
@@ -210,6 +242,8 @@ async function renderList() {
 
     hasNextPage = records.length > PAGE_SIZE;
     const visibleRecords = records.slice(0, PAGE_SIZE);
+    recordsById.clear();
+    visibleRecords.forEach((record) => recordsById.set(record.id, record));
     const visibleIds = new Set(visibleRecords.map((record) => record.id));
     for (const id of selectedIds) {
       if (!visibleIds.has(id)) selectedIds.delete(id);

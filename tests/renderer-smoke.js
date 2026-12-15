@@ -56,6 +56,27 @@ app.whenReady().then(async () => {
     assert.equal(result.theme, 'dark');
     assert.equal(result.paginationHidden, true);
 
+    await mainWindow.webContents.executeJavaScript(
+      "document.querySelector('.record-item').click(); true",
+    );
+    const detail = await waitFor(() => mainWindow.webContents.executeJavaScript(`(() => {
+      const content = document.getElementById('detail-content');
+      if (content.style.display === 'none') return null;
+      return {
+        pinText: document.getElementById('btn-pin-record').textContent,
+      };
+    })()`));
+    assert.match(detail.pinText, /置顶/);
+
+    await mainWindow.webContents.executeJavaScript(
+      "document.getElementById('btn-pin-record').click(); true",
+    );
+    const pinned = await waitFor(() => mainWindow.webContents.executeJavaScript(`(() => {
+      const button = document.getElementById('btn-pin-record');
+      return button.dataset.pinned === 'true' ? button.textContent : null;
+    })()`));
+    assert.match(pinned, /取消置顶/);
+
     await quickWindow.loadFile(
       path.join(__dirname, '..', 'src', 'renderer', 'quick.html'),
     );

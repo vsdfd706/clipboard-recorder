@@ -1,4 +1,4 @@
-import { initDetail, resetDetail } from './detail.js';
+import { initDetail, resetDetail, showDetail } from './detail.js';
 import { initKeys } from './keys.js';
 import { initList, refreshList } from './list.js';
 import { initSearch } from './search.js';
@@ -76,7 +76,15 @@ async function init() {
   window.clipboardAPI.onMonitorStatusChanged(updateMonitorBadge);
   window.clipboardAPI.onStatsUpdated((stats) => {
     void refreshStats(stats);
-    if (state.activeTab === 'records') void refreshList({ keepPage: true });
+  });
+  window.clipboardAPI.onRecordsChanged(() => {
+    void refreshStats();
+    if (state.activeTab !== 'records') return;
+    void refreshList({ keepPage: true }).then(() => {
+      if (state.selectedRecordId) {
+        void showDetail(state.selectedRecordId, { force: true });
+      }
+    });
   });
 
   await refreshList({ resetPage: true });

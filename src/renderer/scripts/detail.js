@@ -11,6 +11,7 @@ let statusTimer = null;
 export function initDetail() {
   const textEditor = document.getElementById('detail-text-editor');
   const noteEditor = document.getElementById('detail-note-editor');
+  const pinButton = document.getElementById('btn-pin-record');
 
   const scheduleSave = () => {
     if (!currentRecord) return;
@@ -65,13 +66,34 @@ export function initDetail() {
     setSaveStatus('已复制', 'success', 1500);
   });
 
+  pinButton.addEventListener('click', async () => {
+    if (!currentRecord) return;
+    await flushPendingSave();
+    const nextPinned = !Boolean(currentRecord.pinned);
+    const result = await window.clipboardAPI.setRecordPinned(
+      currentRecord.id,
+      nextPinned,
+    );
+    if (!result.ok) {
+      setSaveStatus(result.error || '置顶操作失败', 'error');
+      return;
+    }
+    currentRecord.pinned = nextPinned ? 1 : 0;
+    updatePinButton(currentRecord.pinned);
+    setSaveStatus(nextPinned ? '已置顶' : '已取消置顶', 'success', 1500);
+  });
+
   window.addEventListener('beforeunload', () => {
     void flushPendingSave();
   });
 }
 
-export async function showDetail(id) {
-  if (currentRecord?.id === id && document.getElementById('detail-content').style.display !== 'none') {
+export async function showDetail(id, { force = false } = {}) {
+  if (
+    !force &&
+    currentRecord?.id === id &&
+    document.getElementById('detail-content').style.display !== 'none'
+  ) {
     return;
   }
 
@@ -113,6 +135,7 @@ export async function showDetail(id) {
   copyButton.disabled = false;
   copyButton.textContent = '📋 复制到剪贴板';
   copyButton.title = '';
+  updatePinButton(record.pinned);
 
   if (record.type === 'text') {
     textEditor.style.display = 'block';
@@ -132,6 +155,13 @@ export async function showDetail(id) {
 
   noteEditor.value = record.note || '';
   setSaveStatus('', '');
+}
+
+function updatePinButton(pinned) {
+  const pinButton = document.getElementById('btn-pin-record');
+  pinButton.textContent = pinned ? '📍 取消置顶' : '📌 置顶';
+  pinButton.dataset.pinned = String(Boolean(pinned));
+  pinButton.title = pinned ? '取消置顶' : '置顶这条记录';
 }
 
 export function resetDetail() {

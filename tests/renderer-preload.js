@@ -7,6 +7,7 @@ const record = {
   file_path: null,
   file_name: null,
   note: '',
+  pinned: 0,
   created_at: new Date().toISOString(),
 };
 
@@ -25,6 +26,10 @@ contextBridge.exposeInMainWorld('clipboardAPI', {
   updateRecord: async () => ({ changed: true }),
   deleteRecord: async () => ({ ok: true }),
   copyToClipboard: async () => ({ ok: true }),
+  setRecordPinned: async (_id, pinned) => {
+    record.pinned = pinned ? 1 : 0;
+    return { ok: true, pinned };
+  },
   getTrashRecords: async () => [],
   restoreFromTrash: async () => ({ ok: true }),
   permanentDelete: async () => ({ ok: true }),
@@ -38,4 +43,5 @@ contextBridge.exposeInMainWorld('clipboardAPI', {
   onNewRecord: () => () => {},
   onMonitorStatusChanged: () => () => {},
   onStatsUpdated: () => () => {},
+  onRecordsChanged: () => () => {},
 });
