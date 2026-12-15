@@ -1,0 +1,208 @@
+:root {
+  --quick-bg: #f7f8fa;
+  --quick-surface: #ffffff;
+  --quick-hover: #edf1f7;
+  --quick-text: #182131;
+  --quick-muted: #778196;
+  --quick-border: rgba(60, 72, 96, 0.14);
+  --quick-accent: #0a84ff;
+  --quick-accent-light: rgba(10, 132, 255, 0.13);
+  --quick-shadow: 0 24px 70px rgba(13, 27, 55, 0.28);
+}
+
+[data-theme="dark"] {
+  --quick-bg: #1b1d22;
+  --quick-surface: #272a31;
+  --quick-hover: #343842;
+  --quick-text: #f5f7fa;
+  --quick-muted: #8c95a6;
+  --quick-border: rgba(255, 255, 255, 0.11);
+  --quick-accent: #409cff;
+  --quick-accent-light: rgba(64, 156, 255, 0.19);
+  --quick-shadow: 0 24px 70px rgba(0, 0, 0, 0.46);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+body {
+  padding: 10px;
+  color: var(--quick-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+#quick-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--quick-bg);
+  border: 1px solid var(--quick-border);
+  border-radius: 18px;
+  box-shadow: var(--quick-shadow);
+}
+
+.quick-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 10px 18px;
+  background: var(--quick-surface);
+  border-bottom: 1px solid var(--quick-border);
+  -webkit-app-region: drag;
+}
+
+.quick-search-icon {
+  font-size: 16px;
+  opacity: 0.55;
+}
+
+#quick-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  color: var(--quick-text);
+  background: transparent;
+  border: 0;
+  outline: none;
+  font: inherit;
+  font-size: 16px;
+  -webkit-app-region: no-drag;
+}
+
+#quick-input::placeholder {
+  color: var(--quick-muted);
+}
+
+#quick-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+#quick-status {
+  min-height: 31px;
+  padding: 8px 20px 5px;
+  color: var(--quick-muted);
+  font-size: 11px;
+}
+
+#quick-results {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 8px 8px;
+  overflow-y: auto;
+}
+
+#quick-results::-webkit-scrollbar {
+  width: 6px;
+}
+
+#quick-results::-webkit-scrollbar-thumb {
+  background: rgba(128, 140, 160, 0.32);
+  border-radius: 10px;
+}
+
+.quick-item {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  color: var(--quick-text);
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  outline: none;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.quick-item.active {
+  background: var(--quick-accent-light);
+  box-shadow: inset 3px 0 0 var(--quick-accent);
+}
+
+.quick-type {
+  font-size: 16px;
+  text-align: center;
+}
+
+.quick-preview {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 1.45;
+}
+
+.quick-time {
+  color: var(--quick-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.quick-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--quick-muted);
+}
+
+footer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 38px;
+  padding: 7px 16px;
+  color: var(--quick-muted);
+  background: var(--quick-surface);
+  border-top: 1px solid var(--quick-border);
+  font-size: 11px;
+}
+
+kbd {
+  padding: 1px 5px;
+  color: var(--quick-text);
+  background: var(--quick-hover);
+  border: 1px solid var(--quick-border);
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 10px;
+}
+
+#quick-toast {
+  position: absolute;
+  bottom: 49px;
+  left: 50%;
+  max-width: 80%;
+  padding: 8px 14px;
+  color: #fff;
+  background: rgba(25, 34, 50, 0.92);
+  border-radius: 9px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 8px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+#quick-toast.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>快速搜索</title>
+  <link rel="stylesheet" href="styles/quick.css">
+</head>
+<body>
+  <main id="quick-shell">
+    <div class="quick-search">
+      <span class="quick-search-icon" aria-hidden="true">🔍</span>
+      <input id="quick-input" type="search" autocomplete="off"
+             placeholder="搜索剪贴簿历史...">
+    </div>
+    <div id="quick-status">输入关键词查找记录</div>
+    <div id="quick-results" role="listbox" aria-label="搜索结果"></div>
+    <footer>
+      <span><kbd>↑↓</kbd> 选择</span>
+      <span><kbd>Enter</kbd> 粘贴</span>
+      <span><kbd>Shift+Enter</kbd> 仅复制</span>
+      <span><kbd>Esc</kbd> 关闭</span>
+    </footer>
+    <div id="quick-toast" role="status" aria-live="polite"></div>
+  </main>
+  <script type="module" src="scripts/quick.js"></script>
+</body>
+</html>
