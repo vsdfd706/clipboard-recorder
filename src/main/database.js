@@ -59,7 +59,9 @@ function initDatabase(dataDir) {
       created_at   TEXT NOT NULL,
       updated_at   TEXT NOT NULL,
       is_deleted   INTEGER DEFAULT 0,
-      managed_file INTEGER NOT NULL DEFAULT 0
+      managed_file INTEGER NOT NULL DEFAULT 0,
+      pinned       INTEGER NOT NULL DEFAULT 0,
+      pinned_at    TEXT
     );
 
     CREATE TABLE IF NOT EXISTS trash (
@@ -73,7 +75,9 @@ function initDatabase(dataDir) {
       note                TEXT DEFAULT '',
       original_created_at TEXT NOT NULL,
       deleted_at          TEXT NOT NULL,
-      managed_file        INTEGER NOT NULL DEFAULT 0
+      managed_file        INTEGER NOT NULL DEFAULT 0,
+      pinned              INTEGER NOT NULL DEFAULT 0,
+      pinned_at           TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_records_created ON records(created_at DESC);
@@ -89,13 +93,26 @@ function initDatabase(dataDir) {
     db.exec("ALTER TABLE records ADD COLUMN managed_file INTEGER NOT NULL DEFAULT 0");
     db.exec("UPDATE records SET managed_file = 1 WHERE type = 'image'");
   }
+  if (!recordColumns.some((column) => column.name === 'pinned')) {
+    db.exec('ALTER TABLE records ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!recordColumns.some((column) => column.name === 'pinned_at')) {
+    db.exec('ALTER TABLE records ADD COLUMN pinned_at TEXT');
+  }
 
   const trashColumns = db.prepare('PRAGMA table_info(trash)').all();
   if (!trashColumns.some((column) => column.name === 'managed_file')) {
     db.exec("ALTER TABLE trash ADD COLUMN managed_file INTEGER NOT NULL DEFAULT 0");
     db.exec("UPDATE trash SET managed_file = 1 WHERE type = 'image'");
   }
+  if (!trashColumns.some((column) => column.name === 'pinned')) {
+    db.exec('ALTER TABLE trash ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!trashColumns.some((column) => column.name === 'pinned_at')) {
+    db.exec('ALTER TABLE trash ADD COLUMN pinned_at TEXT');
+  }
 
+  db.exec('CREATE INDEX IF NOT EXISTS idx_records_pinned_created ON records(pinned DESC, created_at DESC)');
   db.prepare('DELETE FROM records WHERE is_deleted = 1').run();
 
   return { db, dataDir, imagesDir, filesDir };
@@ -130,7 +147,7 @@ function getRecords(db, { search, type, timeRange, limit, offset } = {}) {
   let sql = `
     SELECT
       id, type, substr(content, 1, 600) AS content, file_path, file_name,
-      source_app, note, created_at, updated_at, is_deleted
+      source_app, note, created_at, updated_at, is_deleted, pinned, pinned_at
     FROM records
     WHERE is_deleted = 0
   `;
@@ -155,7 +172,14 @@ function getRecords(db, { search, type, timeRange, limit, offset } = {}) {
     }
   }
 
-  sql += ' ORDER BY created_at DESC';
+  sql += `
+    ORDER BY pinned DESC,
+      CASE WHEN pinned = 1
+        THEN COALESCE(pinned_at, created_at)
+        ELSE created_at
+      END DESC,
+      created_at DESC
+  `;
 
   const parsedLimit = Number(limit);
   if (Number.isFinite(parsedLimit) && parsedLimit > 0) {
@@ -207,6 +231,22 @@ function updateRecord(db, id, { content, note } = {}) {
   return { changed: result.changes > 0 };
 }
 
+function setRecordPinned(db, id, pinned, now = new Date().toISOString()) {
+  const result = db.prepare(`
+    UPDATE records
+    SET pinned = @pinned,
+        pinned_at = @pinnedAt,
+        updated_at = @now
+    WHERE id = @id AND is_deleted = 0
+  `).run({
+    id,
+    pinned: pinned ? 1 : 0,
+    pinnedAt: pinned ? now : null,
+    now,
+  });
+  return { changed: result.changes > 0 };
+}
+
 const moveToTrashTransaction = (db, id) => db.transaction(() => {
   const record = getRecordById(db, id);
   if (!record) throw new Error(`未找到记录: ${id}`);
@@ -217,11 +257,11 @@ const moveToTrashTransaction = (db, id) => db.transaction(() => {
   db.prepare(`
     INSERT INTO trash (
       id, record_id, type, content, file_path, file_name, source_app, note,
-      original_created_at, deleted_at, managed_file
+      original_created_at, deleted_at, managed_file, pinned, pinned_at
     )
     VALUES (
       @trashId, @recordId, @type, @content, @filePath, @fileName, @sourceApp,
-      @note, @originalCreatedAt, @deletedAt, @managedFile
+      @note, @originalCreatedAt, @deletedAt, @managedFile, @pinned, @pinnedAt
     )
   `).run({
     trashId,
@@ -235,6 +275,8 @@ const moveToTrashTransaction = (db, id) => db.transaction(() => {
     originalCreatedAt: record.created_at,
     deletedAt: now,
     managedFile: record.managed_file,
+    pinned: record.pinned,
+    pinnedAt: record.pinned_at,
   });
 
   db.prepare('DELETE FROM records WHERE id = ?').run(id);
@@ -257,11 +299,11 @@ const restoreFromTrashTransaction = (db, trashId) => db.transaction(() => {
   db.prepare(`
     INSERT INTO records (
       id, type, content, file_path, file_name, source_app, note, created_at,
-      updated_at, is_deleted, managed_file
+      updated_at, is_deleted, managed_file, pinned, pinned_at
     )
     VALUES (
       @id, @type, @content, @filePath, @fileName, @sourceApp, @note,
-      @originalCreatedAt, @now, 0, @managedFile
+      @originalCreatedAt, @now, 0, @managedFile, @pinned, @pinnedAt
     )
   `).run({
     id: trashRecord.record_id,
@@ -274,6 +316,8 @@ const restoreFromTrashTransaction = (db, trashId) => db.transaction(() => {
     originalCreatedAt: trashRecord.original_created_at,
     now,
     managedFile: trashRecord.managed_file,
+    pinned: trashRecord.pinned,
+    pinnedAt: trashRecord.pinned_at,
   });
 
   db.prepare('DELETE FROM trash WHERE id = ?').run(trashId);
@@ -321,7 +365,7 @@ function deleteOldestRecords(db, count) {
   const oldest = db.prepare(`
     SELECT id, file_path
     FROM records
-    WHERE is_deleted = 0
+    WHERE is_deleted = 0 AND pinned = 0
     ORDER BY created_at ASC
     LIMIT ?
   `).all(requested);
@@ -356,6 +400,7 @@ module.exports = {
   getRecords,
   getRecordById,
   updateRecord,
+  setRecordPinned,
   moveToTrash,
   getTrashRecords,
   restoreFromTrash,

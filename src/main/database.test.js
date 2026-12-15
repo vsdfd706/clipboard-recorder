@@ -1,4 +1,5 @@
 const assert = require('assert/strict');
+const { spawnSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -123,8 +124,58 @@ try {
   assert.notEqual(paged[0].id, dbModule.getRecords(db, { limit: 1 })[0].id);
 
   assert.deepEqual(dbModule.getStats(db), { records: 2, trash: 0 });
+
+  const pinA = crypto.randomUUID();
+  const pinB = crypto.randomUUID();
+  dbModule.addRecord(db, { id: pinA, type: 'text', content: 'pin A' });
+  dbModule.addRecord(db, { id: pinB, type: 'text', content: 'pin B' });
+  dbModule.setRecordPinned(db, pinA, true, '2026-01-01T00:00:00.000Z');
+  dbModule.setRecordPinned(db, pinB, true, '2026-01-02T00:00:00.000Z');
+
+  const pinnedFirst = dbModule.getRecords(db, { limit: 5 });
+  assert.deepEqual(
+    pinnedFirst.slice(0, 2).map((record) => record.id),
+    [pinB, pinA],
+  );
+
+  dbModule.moveToTrash(db, pinB);
+  dbModule.restoreFromTrash(db, trashIdFor(pinB));
+  assert.equal(dbModule.getRecordById(db, pinB).pinned, 1);
+  assert.ok(dbModule.getRecordById(db, pinB).pinned_at);
+
+  for (let index = 0; index < 4; index += 1) {
+    dbModule.addRecord(db, {
+      id: crypto.randomUUID(),
+      type: 'text',
+      content: `pin-trim-${index}`,
+    });
+  }
+  dbModule.trimRecords(db, 3);
+  const remaining = dbModule.getRecords(db, { limit: 20 });
+  assert.equal(remaining.length, 3);
+  assert.equal(remaining.filter((record) => record.pinned === 1).length, 2);
+  assert.ok(remaining.some((record) => record.id === pinA));
+  assert.ok(remaining.some((record) => record.id === pinB));
+
+  const migrationDir = path.join(os.tmpdir(), `clipbook-migration-${Date.now()}`);
+  fs.mkdirSync(migrationDir, { recursive: true });
+  const migrationResult = spawnSync(
+    process.execPath,
+    [path.join(__dirname, 'migration.fixture.js'), '--no-sandbox'],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, CLIPBOOK_MIGRATION_TEST_DIR: migrationDir },
+    },
+  );
+  fs.rmSync(migrationDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  assert.equal(
+    migrationResult.status,
+    0,
+    migrationResult.stderr || migrationResult.stdout || 'migration fixture failed',
+  );
+
   console.log('All database tests passed!');
 } finally {
   db.close();
-  fs.rmSync(testDir, { recursive: true, force: true });
+  fs.rmSync(testDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
