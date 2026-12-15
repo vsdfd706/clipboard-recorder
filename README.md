@@ -17,6 +17,9 @@
 - 🔒 **智能去重** — SHA-256 去重，连续复制相同内容只保留一条
 - ✏️ **随时编辑** — 点击即可编辑记录内容，1 秒防抖自动保存
 - 🔍 **搜索筛选** — 支持关键词搜索、按时间/类型筛选和 200 条分页
+- ⚡ **快速启动** — `Ctrl+Shift+Space` 全局呼出，键盘选择并粘贴到当前应用
+- 📌 **置顶保护** — 常用内容固定在列表顶部，不会被自动清理
+- 🕘 **托盘最近记录** — 托盘菜单直接显示最近 5 条并快速粘贴
 - 🗑 **回收站** — 删除后进入回收站，可恢复或彻底删除
 - ⚙️ **设置灵活** — 开机自启、托盘、主题、通知和最大记录数限制
 - ⌨️ **快捷键** — Ctrl+F 搜索、Ctrl+N 切换列表、Delete 删除、Ctrl+H 隐藏窗口
@@ -84,6 +87,7 @@ npm run build
 
 | 快捷键 | 功能 |
 |--------|------|
+| `Ctrl+Shift+Space` | 全局呼出快速搜索 |
 | `Ctrl+F` | 聚焦搜索框 |
 | `Ctrl+S` | 手动保存编辑 |
 | `Ctrl+N` | 切换到剪贴板标签 |
@@ -94,34 +98,27 @@ npm run build
 ## 📁 项目结构
 
 ```
-
-## 🔎 常见搜索
-
-如果你在寻找以下工具，可以试试剪贴簿：
-
-- Windows 剪贴板历史记录工具
-- 免费开源的剪贴板管理器
-- 支持图片和文件路径的剪贴板记录软件
-- 可以搜索内容的复制粘贴历史工具
-- 本地存储、无需登录的剪贴板助手
-- Electron 剪贴板管理桌面应用
-
-English: open-source clipboard manager, clipboard history for Windows, clipboard recorder, paste history, desktop productivity app.
 src/
 ├── main/                  # 主进程
 │   ├── index.js           # 入口：app 生命周期，模块组装
 │   ├── database.js        # SQLite 数据库、迁移与安全文件清理
 │   ├── clipboard.js       # 剪贴板格式识别、轮询与去重
+│   ├── quick-search.js    # 快速搜索窗口与全局快捷键
+│   ├── record-actions.js  # 复制、粘贴与回退逻辑
+│   ├── paste.js           # 跨平台粘贴快捷键
 │   ├── ipc-handlers.js    # IPC 通信处理
 │   └── tray.js            # 系统托盘
 ├── preload/
 │   └── index.js           # contextBridge 预加载
 └── renderer/              # 渲染进程
     ├── index.html         # 主页面
+    ├── quick.html         # 快速搜索窗口
     ├── styles/
-    │   └── main.css       # 苹果风格样式
+    │   ├── main.css       # 主界面样式
+    │   └── quick.css      # 快速搜索样式
     └── scripts/
         ├── app.js         # 入口：标签切换、状态管理
+        ├── quick.js       # 快速搜索逻辑
         ├── list.js        # 记录列表
         ├── detail.js      # 详情编辑面板
         ├── search.js      # 搜索和筛选
@@ -140,17 +137,32 @@ src/
 | 打包 | electron-builder 26 |
 | 存储位置 | `%APPDATA%/clipbook/` |
 
+## 🔎 常见搜索
+
+如果你在寻找以下工具，可以试试剪贴簿：
+
+- Windows 剪贴板历史记录工具
+- 免费开源的剪贴板管理器
+- 支持图片和文件路径的剪贴板记录软件
+- 可以搜索内容的复制粘贴历史工具
+- 本地存储、无需登录的剪贴板助手
+- Electron 剪贴板管理桌面应用
+
+English: open-source clipboard manager, clipboard history for Windows, clipboard recorder, paste history, desktop productivity app.
+
 ## 🔄 从旧版升级
 
-首次启动 1.2.0 时，如果检测到旧目录 `%APPDATA%/clipboard-recorder/`，剪贴簿会自动迁移历史记录、图片和设置。迁移失败时会保留旧目录，不会覆盖或删除已有数据。
+从 1.2.0 起，如果检测到旧目录 `%APPDATA%/clipboard-recorder/`，剪贴簿会自动迁移历史记录、图片和设置。迁移失败时会保留旧目录，不会覆盖或删除已有数据。
 
 ## 🔐 数据与性能
 
 - 默认最多保留 1000 条记录，可在设置页调整；`0` 表示不限制。
+- 置顶记录不受最大记录数清理影响。
 - 列表只读取预览字段，并每次加载 200 条，避免大量长文本拖慢界面。
-- 图片按原始位图计算变更，只有新图片才编码为 PNG 并写入磁盘。
+- 剪贴板读取使用 Electron 45 异步 API，图片按 PNG 载荷哈希去重。
 - 回收站和“最大记录数”清理只会删除应用目录内的图片，文件类型记录引用的用户原路径不会被删除。
-- 当前版本对文件类型只记录路径；受 Electron 剪贴板限制，暂不直接恢复 Windows 文件列表。
+- 当前版本对文件类型记录路径；快速选择文件记录时会复制路径文本。
+- Windows 支持自动粘贴；macOS 需要辅助功能权限；Linux 依赖 `xdotool`，失败时保持已复制状态。
 
 ## 📄 许可
 
