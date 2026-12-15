@@ -98,6 +98,11 @@ function showPasteFallback(message) {
   }
 }
 
+async function selectRecentRecord(id) {
+  const result = await recordActions.choose(id, { paste: true });
+  if (result.warning) showPasteFallback(result.warning);
+}
+
 function applySetting(key, value) {
   settings[key] = value;
 
@@ -275,10 +280,12 @@ async function bootstrap() {
   bootstrapped = true;
 
   trayController = createTray({
-    getWin: () => win,
     isMonitoring: () => monitor.isRunning(),
     toggleMonitoring,
     showWindow,
+    showQuickSearch: () => quickSearch.show(),
+    getRecentRecords: (limit = 5) => dbModule.getRecords(db, { limit }),
+    selectRecentRecord,
   });
 }
 

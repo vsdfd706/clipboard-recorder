@@ -7,6 +7,7 @@ const { clipboard } = require('electron');
 const dbModule = require('./database');
 const { ClipboardMonitor } = require('./clipboard');
 const { createRecordActions } = require('./record-actions');
+const { trayPreview } = require('./tray');
 const { validateRecordId, validateBoolean } = require('./ipc-handlers');
 
 async function runTests() {
@@ -85,6 +86,10 @@ async function runTests() {
     assert.equal(validateBoolean(undefined, true), true);
     assert.equal(validateBoolean(false, true), false);
     assert.throws(() => validateBoolean('yes', true), /无效的布尔参数/);
+    assert.equal(
+      trayPreview({ type: 'text', content: 'tray preview', pinned: 1 }),
+      '📌 tray preview',
+    );
 
     console.log('Record action tests passed!');
   } finally {
