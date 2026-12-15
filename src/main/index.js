@@ -5,6 +5,7 @@ const dbModule = require('./database');
 const { migrateLegacyData } = require('./data-dir');
 const { ClipboardMonitor } = require('./clipboard');
 const { createRecordActions } = require('./record-actions');
+const { createQuickSearchController } = require('./quick-search');
 const { registerIpcHandlers } = require('./ipc-handlers');
 const { createTray } = require('./tray');
 
@@ -14,11 +15,14 @@ let monitor = null;
 let db = null;
 let settings = {};
 let bootstrapped = false;
+let quickSearch = null;
+let recordActions = null;
 
 const APP_NAME = '剪贴簿';
 const DATA_DIR = path.join(app.getPath('appData'), 'clipbook');
 const LEGACY_DATA_DIR = path.join(app.getPath('appData'), 'clipboard-recorder');
 const ICON_PATH = path.join(__dirname, '..', '..', 'assets', 'icon.png');
+const QUICK_SHORTCUT = 'CommandOrControl+Shift+Space';
 
 function clampMaxRecords(value) {
   return Math.max(0, Math.min(1_000_000, Math.floor(Number(value) || 0)));
@@ -78,6 +82,22 @@ function refreshTray() {
   if (trayController) trayController.refreshMenu();
 }
 
+function notifyRecordsChanged() {
+  sendToRenderer('records:changed');
+  quickSearch?.refresh();
+  refreshTray();
+}
+
+function showPasteFallback(message) {
+  if (Notification.isSupported()) {
+    new Notification({
+      title: APP_NAME,
+      body: message,
+      silent: true,
+    }).show();
+  }
+}
+
 function applySetting(key, value) {
   settings[key] = value;
 
@@ -91,6 +111,7 @@ function applySetting(key, value) {
   if (key === 'maxRecords') {
     dbModule.trimRecords(db, value);
     sendToRenderer('stats:updated', dbModule.getStats(db));
+    notifyRecordsChanged();
   }
 
   if (key === 'launchOnStartup' && app.isPackaged) {
@@ -182,6 +203,7 @@ async function handleNewRecord(record) {
 
   sendToRenderer('clipboard:new-record', record);
   sendToRenderer('stats:updated', dbModule.getStats(db));
+  notifyRecordsChanged();
 
   if (settings.notifyNewRecord && Notification.isSupported()) {
     new Notification({
@@ -225,7 +247,17 @@ async function bootstrap() {
     });
   }
 
-  const recordActions = createRecordActions({ db });
+  recordActions = createRecordActions({ db });
+  quickSearch = createQuickSearchController({
+    preloadPath: path.join(__dirname, '..', 'preload', 'index.js'),
+    htmlPath: path.join(__dirname, '..', 'renderer', 'quick.html'),
+    iconPath: ICON_PATH,
+    accelerator: QUICK_SHORTCUT,
+  });
+  if (!quickSearch.register()) {
+    console.warn(`快速搜索快捷键注册失败: ${QUICK_SHORTCUT}`);
+  }
+
   registerIpcHandlers({
     db,
     monitor,
@@ -234,6 +266,9 @@ async function bootstrap() {
     saveSettings,
     applySetting,
     recordActions,
+    quickSearch,
+    onRecordsChanged: notifyRecordsChanged,
+    showPasteFallback,
   });
 
   createWindow();
@@ -270,6 +305,7 @@ if (!hasSingleInstanceLock) {
 
   app.on('before-quit', () => {
     app.isQuitting = true;
+    if (quickSearch) quickSearch.unregister();
     if (monitor) monitor.stop();
     if (db) {
       db.close();

@@ -7,6 +7,15 @@ contextBridge.exposeInMainWorld('clipboardAPI', {
   updateRecord: (id, data) => ipcRenderer.invoke('records:update', id, data),
   deleteRecord: (id) => ipcRenderer.invoke('records:delete', id),
   copyToClipboard: (id) => ipcRenderer.invoke('records:copy-to-clipboard', id),
+  setRecordPinned: (id, pinned) =>
+    ipcRenderer.invoke('records:set-pinned', id, pinned),
+
+  // Quick launcher
+  chooseQuickRecord: (id, options = {}) =>
+    ipcRenderer.invoke('quick:choose', id, {
+      paste: options.paste !== false,
+    }),
+  hideQuickWindow: () => ipcRenderer.invoke('quick:hide'),
 
   // Trash
   getTrashRecords: () => ipcRenderer.invoke('trash:list'),
@@ -43,5 +52,20 @@ contextBridge.exposeInMainWorld('clipboardAPI', {
     const listener = (_event, stats) => callback(stats);
     ipcRenderer.on('stats:updated', listener);
     return () => ipcRenderer.removeListener('stats:updated', listener);
+  },
+  onQuickShown: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('quick:shown', listener);
+    return () => ipcRenderer.removeListener('quick:shown', listener);
+  },
+  onQuickActionCompleted: (callback) => {
+    const listener = (_event, result) => callback(result);
+    ipcRenderer.on('quick:action-completed', listener);
+    return () => ipcRenderer.removeListener('quick:action-completed', listener);
+  },
+  onRecordsChanged: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('records:changed', listener);
+    return () => ipcRenderer.removeListener('records:changed', listener);
   },
 });

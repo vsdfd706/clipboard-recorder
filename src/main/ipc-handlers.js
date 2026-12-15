@@ -31,6 +31,9 @@ function registerIpcHandlers({
   saveSettings,
   applySetting,
   recordActions,
+  quickSearch,
+  onRecordsChanged,
+  showPasteFallback,
 }) {
   ipcMain.handle('records:list', (_event, filters = {}) => {
     const safeFilters = filters || {};
@@ -59,10 +62,26 @@ function registerIpcHandlers({
     return dbModule.updateRecord(db, id, update);
   });
 
+  ipcMain.handle('records:set-pinned', (_event, id, pinned) => {
+    try {
+      validateRecordId(id);
+      if (typeof pinned !== 'boolean') {
+        return { ok: false, error: '无效的置顶状态' };
+      }
+      const result = dbModule.setRecordPinned(db, id, pinned);
+      if (!result.changed) return { ok: false, error: '记录未找到' };
+      onRecordsChanged();
+      return { ok: true, pinned };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  });
+
   ipcMain.handle('records:delete', (_event, id) => {
     try {
       validateRecordId(id);
       dbModule.moveToTrash(db, id);
+      onRecordsChanged();
       return { ok: true };
     } catch (error) {
       return { ok: false, error: error.message };
@@ -84,6 +103,7 @@ function registerIpcHandlers({
     try {
       validateRecordId(id);
       dbModule.restoreFromTrash(db, id);
+      onRecordsChanged();
       return { ok: true };
     } catch (error) {
       return { ok: false, error: error.message };
@@ -93,7 +113,9 @@ function registerIpcHandlers({
   ipcMain.handle('trash:delete-permanent', (_event, id) => {
     try {
       validateRecordId(id);
-      return { ok: true, ...dbModule.permanentDelete(db, id) };
+      const result = dbModule.permanentDelete(db, id);
+      onRecordsChanged();
+      return { ok: true, ...result };
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -101,7 +123,9 @@ function registerIpcHandlers({
 
   ipcMain.handle('trash:empty', () => {
     try {
-      return { ok: true, ...dbModule.emptyTrash(db) };
+      const result = dbModule.emptyTrash(db);
+      onRecordsChanged();
+      return { ok: true, ...result };
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -131,6 +155,34 @@ function registerIpcHandlers({
   });
 
   ipcMain.handle('monitor:status', () => monitor.isRunning());
+
+  ipcMain.handle('quick:hide', () => {
+    quickSearch.hide();
+    return { ok: true };
+  });
+
+  ipcMain.handle('quick:choose', async (_event, id, options = {}) => {
+    try {
+      validateRecordId(id);
+      const paste = validateBoolean(options?.paste, true);
+      const result = await recordActions.choose(id, {
+        paste,
+        onCopied: paste ? () => quickSearch.hide() : undefined,
+      });
+
+      for (const target of [getWin(), quickSearch.getWindow()]) {
+        if (target && !target.isDestroyed() && !target.webContents.isDestroyed()) {
+          target.webContents.send('quick:action-completed', result);
+        }
+      }
+      if (paste && !result.pasted && result.warning) {
+        showPasteFallback?.(result.warning);
+      }
+      return result;
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  });
 
   ipcMain.handle('stats:get', () => dbModule.getStats(db));
 
