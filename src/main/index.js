@@ -4,6 +4,7 @@ const path = require('path');
 const dbModule = require('./database');
 const { migrateLegacyData } = require('./data-dir');
 const { ClipboardMonitor } = require('./clipboard');
+const { createRecordActions } = require('./record-actions');
 const { registerIpcHandlers } = require('./ipc-handlers');
 const { createTray } = require('./tray');
 
@@ -224,6 +225,7 @@ async function bootstrap() {
     });
   }
 
+  const recordActions = createRecordActions({ db });
   registerIpcHandlers({
     db,
     monitor,
@@ -231,6 +233,7 @@ async function bootstrap() {
     getWin: () => win,
     saveSettings,
     applySetting,
+    recordActions,
   });
 
   createWindow();

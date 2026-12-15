@@ -1,6 +1,5 @@
-const { clipboard, ipcMain, nativeImage } = require('electron');
+const { ipcMain } = require('electron');
 const { pathToFileURL } = require('url');
-const fs = require('fs');
 const dbModule = require('./database');
 
 const SETTING_VALIDATORS = {
@@ -12,10 +11,16 @@ const SETTING_VALIDATORS = {
   theme: (value) => (value === 'dark' ? 'dark' : 'light'),
 };
 
-function assertRecordId(id) {
+function validateRecordId(id) {
   if (typeof id !== 'string' || id.length === 0 || id.length > 128) {
     throw new Error('无效的记录 ID');
   }
+}
+
+function validateBoolean(value, fallback) {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'boolean') throw new Error('无效的布尔参数');
+  return value;
 }
 
 function registerIpcHandlers({
@@ -25,6 +30,7 @@ function registerIpcHandlers({
   getWin,
   saveSettings,
   applySetting,
+  recordActions,
 }) {
   ipcMain.handle('records:list', (_event, filters = {}) => {
     const safeFilters = filters || {};
@@ -36,7 +42,7 @@ function registerIpcHandlers({
   });
 
   ipcMain.handle('records:get', (_event, id) => {
-    assertRecordId(id);
+    validateRecordId(id);
     const record = dbModule.getRecordById(db, id);
     if (!record) return null;
     if (record.type === 'image' && record.file_path) {
@@ -46,7 +52,7 @@ function registerIpcHandlers({
   });
 
   ipcMain.handle('records:update', (_event, id, data = {}) => {
-    assertRecordId(id);
+    validateRecordId(id);
     const update = {};
     if (typeof data.content === 'string') update.content = data.content;
     if (typeof data.note === 'string') update.note = data.note;
@@ -55,7 +61,7 @@ function registerIpcHandlers({
 
   ipcMain.handle('records:delete', (_event, id) => {
     try {
-      assertRecordId(id);
+      validateRecordId(id);
       dbModule.moveToTrash(db, id);
       return { ok: true };
     } catch (error) {
@@ -63,25 +69,10 @@ function registerIpcHandlers({
     }
   });
 
-  ipcMain.handle('records:copy-to-clipboard', (_event, id) => {
+  ipcMain.handle('records:copy-to-clipboard', async (_event, id) => {
     try {
-      assertRecordId(id);
-      const record = dbModule.getRecordById(db, id);
-      if (!record) return { ok: false, error: '记录未找到' };
-
-      if (record.type === 'text') {
-        clipboard.writeText(record.content || '');
-      } else if (record.type === 'image' && record.file_path) {
-        if (!fs.existsSync(record.file_path)) {
-          return { ok: false, error: '图片文件已丢失' };
-        }
-        const image = nativeImage.createFromPath(record.file_path);
-        if (image.isEmpty()) return { ok: false, error: '图片无法读取' };
-        clipboard.writeImage(image);
-      } else if (record.type === 'file') {
-        return { ok: false, error: '文件记录仅保存路径，暂不支持直接恢复文件列表' };
-      }
-      return { ok: true };
+      validateRecordId(id);
+      return await recordActions.copy(id);
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -91,7 +82,7 @@ function registerIpcHandlers({
 
   ipcMain.handle('trash:restore', (_event, id) => {
     try {
-      assertRecordId(id);
+      validateRecordId(id);
       dbModule.restoreFromTrash(db, id);
       return { ok: true };
     } catch (error) {
@@ -101,7 +92,7 @@ function registerIpcHandlers({
 
   ipcMain.handle('trash:delete-permanent', (_event, id) => {
     try {
-      assertRecordId(id);
+      validateRecordId(id);
       return { ok: true, ...dbModule.permanentDelete(db, id) };
     } catch (error) {
       return { ok: false, error: error.message };
@@ -150,4 +141,9 @@ function registerIpcHandlers({
   });
 }
 
-module.exports = { registerIpcHandlers, SETTING_VALIDATORS };
+module.exports = {
+  registerIpcHandlers,
+  SETTING_VALIDATORS,
+  validateRecordId,
+  validateBoolean,
+};

@@ -11,13 +11,13 @@ const FILE_FORMATS = new Set([
   'text/uri-list',
   'x-special/gnome-copied-files',
 ]);
-
-function hasImageFormat(formats) {
-  return formats.some((format) => (
-    /^image\//i.test(format) ||
-    /public\.(png|tiff|jpeg)/i.test(format)
-  ));
-}
+const IMAGE_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/bmp',
+];
 
 function normalizeFileCandidate(value) {
   const candidate = value.trim().replace(/^file:\/\//i, '');
@@ -41,10 +41,11 @@ function parseFileList(value) {
   }
 
   const candidates = [];
-  if (Buffer.isBuffer(value)) {
-    const utf16Text = value.toString('utf16le');
-    const utf8Text = value.toString('utf8');
-    const looksLikeUtf16 = value.length > 3 && value[1] === 0 && value[3] === 0;
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array || value instanceof ArrayBuffer) {
+    const buffer = Buffer.isBuffer(value) ? value : Buffer.from(value);
+    const utf16Text = buffer.toString('utf16le');
+    const utf8Text = buffer.toString('utf8');
+    const looksLikeUtf16 = buffer.length > 3 && buffer[1] === 0 && buffer[3] === 0;
     candidates.push(...(looksLikeUtf16 ? [utf16Text, utf8Text] : [utf8Text, utf16Text]));
   } else {
     candidates.push(String(value).replace(/^copy\n/i, ''));
@@ -60,18 +61,62 @@ function parseFileList(value) {
   return [];
 }
 
-function readClipboardFiles(formats) {
-  const fileFormat = formats.find((format) => FILE_FORMATS.has(format));
-  if (!fileFormat) return [];
+function formatName(type) {
+  const match = /^electron application\/osclipboard;format="(.+)"$/.exec(type);
+  return match ? match[1] : type;
+}
+
+function findFileClipboardType(items) {
+  for (const item of items) {
+    for (const type of item.types || []) {
+      if (FILE_FORMATS.has(formatName(type))) return { item, type };
+    }
+  }
+  return null;
+}
+
+function findImageClipboardType(items) {
+  for (const preferredType of IMAGE_TYPES) {
+    for (const item of items) {
+      if ((item.types || []).includes(preferredType)) {
+        return { item, type: preferredType };
+      }
+    }
+  }
+  return null;
+}
+
+async function readBlobBuffer(item, type) {
+  const value = await item.getType(type);
+  if (Buffer.isBuffer(value)) return value;
+  if (value instanceof ArrayBuffer) return Buffer.from(value);
+  if (value instanceof Uint8Array) return Buffer.from(value);
+  if (typeof value === 'string') return Buffer.from(value);
+  if (value && typeof value.arrayBuffer === 'function') {
+    return Buffer.from(await value.arrayBuffer());
+  }
+  return null;
+}
+
+async function readClipboardFiles(items) {
+  const match = findFileClipboardType(items);
+  if (!match) return [];
 
   try {
-    let value = clipboard.read(fileFormat);
-    if ((!value || value.length === 0) && fileFormat === 'text/uri-list') {
-      value = clipboard.readText('text/uri-list');
-    }
-    return parseFileList(value);
+    const buffer = await readBlobBuffer(match.item, match.type);
+    return buffer ? parseFileList(buffer) : [];
   } catch {
     return [];
+  }
+}
+
+async function readClipboardImage(items) {
+  const match = findImageClipboardType(items);
+  if (!match) return null;
+  try {
+    return await readBlobBuffer(match.item, match.type);
+  } catch {
+    return null;
   }
 }
 
@@ -129,11 +174,11 @@ class ClipboardMonitor {
   }
 
   async _checkClipboard() {
-    const formats = clipboard.availableFormats();
+    const items = await clipboard.read();
 
     // File copies commonly also expose text. Check files first so they are not
     // misclassified as plain text.
-    const files = readClipboardFiles(formats);
+    const files = await readClipboardFiles(items);
     if (files.length > 0) {
       const hash = this._hash('file', files.join('\0'));
       if (hash !== this._lastHash) {
@@ -142,29 +187,23 @@ class ClipboardMonitor {
           content: files.join('\n'),
           filePath: files[0],
           fileName: path.basename(files[0]),
-          files,
         });
         this._lastHash = hash;
       }
       return;
     }
 
-    if (hasImageFormat(formats)) {
-      const image = clipboard.readImage();
-      if (!image.isEmpty()) {
-        // Hash the bitmap rather than re-encoding every PNG and then converting
-        // it to base64 on every poll.
-        const bitmap = image.toBitmap();
-        const hash = this._hash('image', bitmap);
-        if (hash !== this._lastHash) {
-          await this._emitRecord({ type: 'image', imageBuffer: image.toPNG() });
-          this._lastHash = hash;
-        }
+    const imageBuffer = await readClipboardImage(items);
+    if (imageBuffer && imageBuffer.length > 0) {
+      const hash = this._hash('image', imageBuffer);
+      if (hash !== this._lastHash) {
+        await this._emitRecord({ type: 'image', imageBuffer });
+        this._lastHash = hash;
       }
       return;
     }
 
-    const text = clipboard.readText();
+    const text = await clipboard.readText();
     if (text) {
       const hash = this._hash('text', text);
       if (hash !== this._lastHash) {
